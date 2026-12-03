@@ -1,7 +1,7 @@
 
 import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import { supabase } from '../../supabaseClient';
 import { FaCamera, FaMapMarkerAlt, FaLink, FaTwitter, FaGithub, FaLinkedin, FaPen, FaBriefcase, FaHeart, FaGlobe, FaStar, FaCheckCircle, FaBuilding, FaDiscord, FaShareAlt, FaCopy, FaTelegram } from 'react-icons/fa';
 import Button from '../../components/Button';
@@ -69,7 +69,7 @@ const Profile = () => {
 
     const fetchProfile = async () => {
         try {
-            const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+            const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
             if (data) {
                 setProfile({
                     username: data.username || user.user_metadata?.username,

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { FaBars, FaTimes, FaUserCircle } from 'react-icons/fa';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import logo from '../assets/banner-dark-transparent.png';
 
 const Navbar = () => {
@@ -35,11 +35,10 @@ const Navbar = () => {
 
   // Prevent scroll when mobile menu is open
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
+    document.body.style.overflow = isOpen ? 'hidden' : 'unset';
+    return () => {
       document.body.style.overflow = 'unset';
-    }
+    };
   }, [isOpen]);
 
   const navLinks = [
@@ -110,12 +109,39 @@ const Navbar = () => {
               </Link>
             </li>
           ))}
-          <li className="mobile-nav-item">
-            <Link to="/login" className="mobile-nav-link" onClick={toggleMenu}>Log in</Link>
-          </li>
-          <li className="mobile-nav-item">
-            <Link to="/signup" className="mobile-btn-signup" onClick={toggleMenu}>Sign up</Link>
-          </li>
+          {user ? (
+            <>
+              <li className="mobile-nav-item">
+                <Link to="/app/dashboard" className="mobile-nav-link" onClick={toggleMenu}>Go to Dashboard</Link>
+              </li>
+              <li className="mobile-nav-item">
+                <button
+                  type="button"
+                  className="mobile-nav-link"
+                  style={{ width: '100%' }}
+                  onClick={async () => {
+                    toggleMenu();
+                    try {
+                      await signOut();
+                    } catch (err) {
+                      console.error('Logout error:', err);
+                    }
+                  }}
+                >
+                  Log out
+                </button>
+              </li>
+            </>
+          ) : (
+            <>
+              <li className="mobile-nav-item">
+                <Link to="/login" className="mobile-nav-link" onClick={toggleMenu}>Log in</Link>
+              </li>
+              <li className="mobile-nav-item">
+                <Link to="/signup" className="mobile-btn-signup" onClick={toggleMenu}>Sign up</Link>
+              </li>
+            </>
+          )}
         </ul>
       </div>
 

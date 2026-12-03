@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { FaHome, FaBriefcase, FaUser, FaCog, FaSignOutAlt, FaBars, FaBell, FaComments, FaBolt, FaPlusCircle, FaArrowLeft, FaFileAlt, FaUserCircle } from 'react-icons/fa';
 import NotificationBell from './NotificationBell';
 

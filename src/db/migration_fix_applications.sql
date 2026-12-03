@@ -23,9 +23,19 @@ CREATE POLICY "Authenticated users can insert applications"
   ON applications FOR INSERT
   WITH CHECK ( auth.uid() = applicant_id );
 
-CREATE POLICY "Applicants and owners can update status"
+DROP POLICY IF EXISTS "Project owners can update application status" ON applications;
+CREATE POLICY "Project owners can update application status"
   ON applications FOR UPDATE
-  USING ( auth.uid() = applicant_id OR auth.uid() = project_id );
+  TO authenticated
+  USING ( auth.uid() = project_id )
+  WITH CHECK ( auth.uid() = project_id );
+
+DROP POLICY IF EXISTS "Applicants can update their own application details" ON applications;
+CREATE POLICY "Applicants can update their own application details"
+  ON applications FOR UPDATE
+  TO authenticated
+  USING ( auth.uid() = applicant_id )
+  WITH CHECK ( auth.uid() = applicant_id );
 
 CREATE POLICY "Applicants can delete their own applications"
   ON applications FOR DELETE
@@ -43,6 +53,14 @@ CREATE POLICY "Resumes are publicly accessible."
   USING ( bucket_id = 'resumes' );
 
 DROP POLICY IF EXISTS "Anyone can upload a resume." ON storage.objects;
-CREATE POLICY "Anyone can upload a resume."
+DROP POLICY IF EXISTS "Authenticated users can upload their own resume." ON storage.objects;
+CREATE POLICY "Authenticated users can upload their own resume."
   ON storage.objects FOR INSERT
-  WITH CHECK ( bucket_id = 'resumes' );
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'resumes'
+    AND (
+      (storage.foldername(name))[1] = auth.uid()::text
+      OR name LIKE 'resumes/' || auth.uid()::text || '-%'
+    )
+  );

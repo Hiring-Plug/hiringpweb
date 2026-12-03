@@ -39,7 +39,7 @@ const RichTextEditor = ({ value = '', onChange, placeholder, label, required = f
             const currentLine = text.substring(lineStart, start);
 
             // 1. Check for bullet list (- or *)
-            const bulletMatch = currentLine.match(/^(\s*[-\*]\s+)/);
+            const bulletMatch = currentLine.match(/^(\s*[-*]\s+)/);
             if (bulletMatch) {
                 e.preventDefault();
                 const bullet = bulletMatch[1];
@@ -69,7 +69,6 @@ const RichTextEditor = ({ value = '', onChange, placeholder, label, required = f
             const numMatch = currentLine.match(/^(\s*(\d+)\.\s+)/);
             if (numMatch) {
                 e.preventDefault();
-                const fullPrefix = numMatch[1];
                 const currentNum = parseInt(numMatch[2], 10);
 
                 if (currentLine.trim() === `${currentNum}.`) {

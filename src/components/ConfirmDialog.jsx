@@ -1,7 +1,6 @@
-import { createContext, useContext, useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import Button from './Button';
-
-const ConfirmContext = createContext();
+import { ConfirmContext } from './useConfirm';
 
 export const ConfirmProvider = ({ children }) => {
     const [config, setConfig] = useState(null);
@@ -113,10 +112,4 @@ export const ConfirmProvider = ({ children }) => {
             `}</style>
         </ConfirmContext.Provider>
     );
-};
-
-export const useConfirm = () => {
-    const context = useContext(ConfirmContext);
-    if (!context) throw new Error('useConfirm must be used within a ConfirmProvider');
-    return context;
 };

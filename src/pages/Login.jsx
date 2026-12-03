@@ -1,15 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
+import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
 import logo from '../assets/banner-dark-transparent.png';
-import { useAccount, useSignMessage, useDisconnect } from 'wagmi';
+import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../context/useToast';
 
 const Login = () => {
-    const { signIn, signInWithWallet } = useAuth();
+    const { signIn, requestWalletNonce, signInWithWallet } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
 
@@ -21,12 +22,12 @@ const Login = () => {
     const [password, setPassword] = useState('');
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
+    const verifyingRef = useRef(false);
 
     // Web3 Hooks
-    const { address, isConnected, status } = useAccount();
+    const { address, isConnected } = useAccount();
     const { signMessageAsync } = useSignMessage();
     const { openConnectModal } = useConnectModal();
-    const { disconnect } = useDisconnect();
 
     const [currentTestimonial, setCurrentTestimonial] = useState(0);
 
@@ -67,43 +68,48 @@ const Login = () => {
         }
     };
 
-    useEffect(() => {
-        // console.log("Wallet Status Update:", { isConnected, address, status, authMethod, loading });
-        if (authMethod === 'wallet' && isConnected && address && !loading) {
-            handleWalletVerification();
-        }
-    }, [isConnected, address, authMethod]); // Removed 'status' to avoid extra triggers
+    const handleWalletVerification = useCallback(async () => {
+        if (verifyingRef.current || !address) return;
+        verifyingRef.current = true;
 
-    const handleWalletVerification = async () => {
-        if (loading) {
-            console.log("[Wallet-Auth] Verification already in progress. Skipping redundant call.");
-            return;
-        }
-        
         setLoading(true);
         setError(null);
         try {
-            console.log("Starting wallet verification for:", address);
-
+            const { nonce, issued_at: issuedAt } = await requestWalletNonce(address);
             const domain = window.location.host;
-            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${Date.now()}\nIssued At: ${new Date().toISOString()}`;
+            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
 
-            console.log("Requesting signature...");
             const signature = await signMessageAsync({ message });
-            console.log("Signature received:", signature.substring(0, 10) + "...");
             await signInWithWallet(address, signature, message, true);
-            console.log("Wallet sign-in successfully established session.");
             navigate('/app/profile');
         } catch (err) {
             console.error("Signature error:", err);
-            let errMsg = `Wallet verification failed: ${err.message}`;
-            if (err.debug_info) {
-                console.log("Trace:", err.debug_info);
-                errMsg += "\n\nDebug Trace (Check console): " + err.debug_info.join(' -> ');
-            }
-            setError(errMsg);
+            setError(`Wallet verification failed: ${err.message}`);
         } finally {
             setLoading(false);
+            verifyingRef.current = false;
+        }
+    }, [address, navigate, requestWalletNonce, signInWithWallet, signMessageAsync]);
+
+    useEffect(() => {
+        if (authMethod === 'wallet' && isConnected && address && !verifyingRef.current) {
+            handleWalletVerification();
+        }
+    }, [isConnected, address, authMethod, handleWalletVerification]);
+
+    const handleForgotPassword = async () => {
+        if (!email.trim()) {
+            showToast('Enter your email address above first to reset your password.', 'info');
+            return;
+        }
+        try {
+            const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+                redirectTo: window.location.origin + '/app/settings',
+            });
+            if (resetError) throw resetError;
+            showToast('Password reset link sent! Check your inbox.', 'success');
+        } catch (err) {
+            showToast(err.message || 'Could not send reset email.', 'error');
         }
     };
 
@@ -186,7 +192,9 @@ const Login = () => {
                                 </div>
 
                                 <div className="forgot-pass">
-                                    <Link to="/forgot-password">Forgot Password</Link>
+                                    <button type="button" onClick={handleForgotPassword} className="back-link-btn" style={{ marginLeft: 'auto', fontSize: '0.85rem' }}>
+                                        Forgot Password
+                                    </button>
                                 </div>
 
                                 <Button variant="primary" type="submit" className="signin-btn" disabled={loading}>

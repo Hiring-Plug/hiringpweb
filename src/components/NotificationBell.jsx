@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
-import { useAuth } from '../context/AuthContext';
-import { FaBell, FaUserCheck, FaUserPlus } from 'react-icons/fa';
-import Button from './Button';
+import { useAuth } from '../context/useAuth';
+import { FaBell, FaUserCheck } from 'react-icons/fa';
 
 const NotificationBell = () => {
     const { user } = useAuth();
@@ -29,6 +28,21 @@ const NotificationBell = () => {
             });
         }
     };
+
+    const fetchNotifications = useCallback(async () => {
+        if (!user) return;
+        const { data } = await supabase
+            .from('notifications')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(10);
+
+        if (data) {
+            setNotifications(data);
+            setUnreadCount(data.filter(n => !n.is_read).length);
+        }
+    }, [user]);
 
     useEffect(() => {
         if (!user) return;
@@ -63,21 +77,7 @@ const NotificationBell = () => {
             supabase.removeChannel(subscription);
             document.removeEventListener('mousedown', handleClickOutside);
         };
-    }, [user]);
-
-    const fetchNotifications = async () => {
-        const { data } = await supabase
-            .from('notifications')
-            .select('*')
-            .eq('user_id', user.id)
-            .order('created_at', { ascending: false })
-            .limit(10);
-
-        if (data) {
-            setNotifications(data);
-            setUnreadCount(data.filter(n => !n.is_read).length);
-        }
-    };
+    }, [user, fetchNotifications]);
 
     const handleBellClick = () => {
         setIsOpen(!isOpen);
@@ -120,11 +120,16 @@ const NotificationBell = () => {
             await supabase.from('notifications').update({ is_read: true }).eq('id', notif.id);
 
             // Notify back
+            let senderUsername = user.user_metadata?.username;
+            if (!senderUsername) {
+                const { data: prof } = await supabase.from('profiles').select('username').eq('id', user.id).maybeSingle();
+                senderUsername = prof?.username;
+            }
             await supabase.from('notifications').insert([{
                 user_id: followerId,
                 type: 'system',
-                content: `${user.user_metadata?.username || 'Some talent'} approved your connection request!`,
-                link: `/u/${user.user_metadata?.username}`
+                content: `${senderUsername || 'A member'} approved your connection request!`,
+                link: senderUsername ? `/u/${senderUsername}` : '/app/profile'
             }]);
 
             // Update local state

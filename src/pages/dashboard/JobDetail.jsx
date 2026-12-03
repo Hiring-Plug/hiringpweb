@@ -2,13 +2,13 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import Button from '../../components/Button';
 import { FaBuilding, FaMapMarkerAlt, FaMoneyBillWave, FaArrowLeft, FaCheckCircle, FaLock, FaEdit, FaTrash, FaFilePdf, FaCloudUploadAlt, FaExternalLinkAlt, FaFire } from 'react-icons/fa';
 import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
-import { useData } from '../../context/DataContext';
-import { useToast } from '../../context/ToastContext';
-import { useConfirm } from '../../components/ConfirmDialog';
+import { useData } from '../../context/useData';
+import { useToast } from '../../context/useToast';
+import { useConfirm } from '../../components/useConfirm';
 import { sendEmailNotification, EMAIL_TEMPLATES } from '../../services/email';
 import { parseMarkdown } from '../../utils/markdown';
 
@@ -29,6 +29,10 @@ const JobDetail = () => {
     const [showSuccess, setShowSuccess] = useState(false);
 
     useEffect(() => {
+        setHasApplied(false);
+        setShowSuccess(false);
+        setCoverLetter('');
+        setResumeFile(null);
         fetchJob();
         checkApplicationStatus();
     }, [id, user]);
@@ -152,7 +156,7 @@ const JobDetail = () => {
 
                 // 2. Email Notification
                 const applicantName = user.user_metadata?.username || user.email?.split('@')[0] || 'A Candidate';
-                const template = EMAIL_TEMPLATES.NEW_APPLICATION(job.title, applicantName);
+                const template = EMAIL_TEMPLATES.NEW_APPLICATION(job.title, applicantName, job.id);
 
                 sendEmailNotification({
                     recipientUserId: job.project_id,
@@ -324,13 +328,13 @@ const JobDetail = () => {
                 <div className="job-content">
                     <div className="detail-section">
                         <h3>About the Role</h3>
-                        <p className="description-text">{parseMarkdown(job.description)}</p>
+                        <div className="description-text">{parseMarkdown(job.description)}</div>
                     </div>
 
                     {job.requirements && (
                         <div className="detail-section">
                             <h3>Requirements</h3>
-                            <p className="description-text">{parseMarkdown(job.requirements)}</p>
+                            <div className="description-text">{parseMarkdown(job.requirements)}</div>
                         </div>
                     )}
 
@@ -451,7 +455,7 @@ const JobDetail = () => {
                         </Button>
                     ) : user ? (
                         <Button variant="primary" onClick={() => document.getElementById('apply-section')?.scrollIntoView({ behavior: 'smooth' })}>
-                            Apply to {job.profiles?.username}
+                            Apply to {job.company || 'Job'}
                         </Button>
                     ) : (
                         <Button variant="primary" onClick={() => navigate('/login')}>Login to Apply</Button>

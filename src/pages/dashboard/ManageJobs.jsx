@@ -1,10 +1,10 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { useNavigate } from 'react-router-dom';
-import { useToast } from '../../context/ToastContext';
-import { useConfirm } from '../../components/ConfirmDialog';
+import { useToast } from '../../context/useToast';
+import { useConfirm } from '../../components/useConfirm';
 import Button from '../../components/Button';
 import { FaPlus, FaEye, FaEdit, FaTrash, FaBriefcase, FaUsers } from 'react-icons/fa';
 

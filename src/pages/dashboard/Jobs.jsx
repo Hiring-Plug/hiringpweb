@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
-import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/useAuth';
+import { useData } from '../../context/useData';
 import { supabase } from '../../supabaseClient';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useToast } from '../../context/ToastContext';
-import { useConfirm } from '../../components/ConfirmDialog';
+import { useToast } from '../../context/useToast';
+import { useConfirm } from '../../components/useConfirm';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
 import RichTextEditor from '../../components/RichTextEditor';
@@ -234,8 +234,8 @@ const Jobs = () => {
                     <div key={job.id} className="job-row" onClick={() => navigate(`/app/jobs/${job.id}`)}>
                         <div className="job-main">
                             <div className="company-logo">
-                                {job.logo_url ? (
-                                    <img src={job.logo_url} alt={job.company} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                {(job.logoUrl || job.logo_url) ? (
+                                    <img src={job.logoUrl || job.logo_url} alt={job.company} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                 ) : (
                                     <FaBuilding />
                                 )}

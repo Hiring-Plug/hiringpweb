@@ -1,14 +1,12 @@
 
-import { useState } from 'react';
-import { useData } from '../../context/DataContext';
-import { useAuth } from '../../context/AuthContext';
+import { useData } from '../../context/useData';
+import { useAuth } from '../../context/useAuth';
 import Button from '../../components/Button';
 import { FaMapMarkerAlt, FaBriefcase, FaMoneyBillWave } from 'react-icons/fa';
 
 const AppProjects = () => {
     const { projects, getIconComponent, loading, error } = useData();
     const { user } = useAuth();
-    const [filter, setFilter] = useState('All');
 
     // Filter to show only Live jobs
     const liveJobs = projects.filter(p => !String(p.id).startsWith('mock-'));

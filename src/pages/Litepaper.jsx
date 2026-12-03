@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FaLinkedin, FaTwitter, FaTelegram, FaFilePdf, FaExternalLinkAlt, FaUserSlash, FaNetworkWired, FaBuilding, FaBriefcase, FaGem } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import SEO from '../components/SEO';
 import WhitepaperModal from '../components/WhitepaperModal';
 import './Litepaper.css';

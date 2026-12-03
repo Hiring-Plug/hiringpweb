@@ -1,10 +1,11 @@
 import { FaBriefcase, FaLaptopCode, FaBook, FaBlog, FaUsers, FaArrowRight, FaTwitter, FaDiscord, FaTelegram, FaLinkedin, FaShareAlt } from 'react-icons/fa';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import SEO from '../components/SEO';
 import Button from '../components/Button';
 import commBg from '../assets/3.jpg';
 
 const Communities = () => {
+    const navigate = useNavigate();
     const cards = [
         {
             icon: <FaLaptopCode />,
@@ -31,14 +32,14 @@ const Communities = () => {
             icon: <FaBlog />,
             title: "Hiring Plug Blog",
             description: "Latest insights on recruitment trends, salary benchmarks, and DAO governance.",
-            link: "/blog", // Placeholder
+            link: "/resources",
             action: "Read Articles"
         },
         {
             icon: <FaUsers />,
             title: "Careers at Hiring Plug",
             description: "Join our core team building the future of decentralized recruitment.",
-            link: "/careers", // Placeholder
+            link: "/about",
             action: "Join Us"
         },
         {
@@ -107,8 +108,7 @@ const Communities = () => {
             <section className="comm-cta">
                 <h2>Ready to make your mark?</h2>
                 <p>Create your profile today and start your journey.</p>
-                {/* Link to login/signup placeholder for now */}
-                <Button variant="primary" style={{ padding: '0.8rem 2rem', fontSize: '1.1rem' }}>
+                <Button variant="primary" onClick={() => navigate('/signup')} style={{ padding: '0.8rem 2rem', fontSize: '1.1rem' }}>
                     Get Started
                 </Button>
             </section>

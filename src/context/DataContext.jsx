@@ -1,16 +1,16 @@
-import { createContext, useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { FaBitcoin, FaEthereum, FaLayerGroup, FaGamepad, FaWallet, FaGlobe } from 'react-icons/fa';
 import { supabase } from '../supabaseClient';
+import { DataContext } from './useData';
 
-const DataContext = createContext({
-    projects: [],
-    applicants: [],
-    loading: true,
-    error: null,
-    refreshData: () => Promise.resolve()
-});
-
-export const useData = () => useContext(DataContext);
+const safeReadStorage = (key, fallback) => {
+    try {
+        const saved = localStorage.getItem(key);
+        return saved ? JSON.parse(saved) : fallback;
+    } catch {
+        return fallback;
+    }
+};
 
 const initialProjects = [
     {
@@ -124,22 +124,13 @@ const initialApplicants = [
 ];
 
 export const DataProvider = ({ children }) => {
-    const [localProjects, setLocalProjects] = useState(() => {
-        const saved = localStorage.getItem('hp_projects');
-        return saved ? JSON.parse(saved) : [];
-    });
-
+    const [localProjects, setLocalProjects] = useState(() => safeReadStorage('hp_projects', []));
     const [dbProjects, setDbProjects] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [applicants, setApplicants] = useState(() => safeReadStorage('hp_applicants', initialApplicants));
 
-    const [applicants, setApplicants] = useState(() => {
-        const saved = localStorage.getItem('hp_applicants');
-        return saved ? JSON.parse(saved) : initialApplicants;
-    });
-
-    // Fetch DB Projects
-    const fetchDbProjects = async () => {
+    const fetchDbProjects = useCallback(async () => {
         if (!supabase) {
             setLoading(false);
             return;
@@ -147,7 +138,6 @@ export const DataProvider = ({ children }) => {
         setLoading(true);
         setError(null);
         try {
-            // 1. Fetch Jobs first (flat query)
             const { data: jobsData, error: jobsError } = await supabase
                 .from('jobs')
                 .select('*')
@@ -165,31 +155,7 @@ export const DataProvider = ({ children }) => {
                 return;
             }
 
-            // 2. Extract unique project_ids
-            const projectIds = [...new Set(jobsData.map(j => j.project_id).filter(Boolean))];
-
-            // 3. Fetch Profiles for these IDs
-            let profilesMap = {};
-            if (projectIds.length > 0) {
-                const { data: profilesData, error: profilesError } = await supabase
-                    .from('profiles')
-                    .select('id, username, avatar_url, website')
-                    .in('id', projectIds);
-
-                if (profilesError) {
-                    console.warn('Supabase Profiles Query Error (Non-critical):', profilesError);
-                    // We can still continue, just companies will be "Unknown"
-                } else if (profilesData) {
-                    profilesMap = profilesData.reduce((acc, p) => {
-                        acc[p.id] = p;
-                        return acc;
-                    }, {});
-                }
-            }
-
-            // 4. Map DB format to UI format with manual join
             const mapped = jobsData.map(job => {
-                // Use explicit company name or third-party platform; do NOT expose poster's username
                 const displayCompany = job.company || job.external_platform || 'Hiring Partner';
 
                 return {
@@ -198,7 +164,7 @@ export const DataProvider = ({ children }) => {
                     company: displayCompany,
                     logoIcon: 'FaGlobe',
                     logoUrl: job.logo_url || '',
-                    website: job.website || '', // Do not leak poster profile website
+                    website: job.website || '',
                     contactEmail: job.contactEmail || '',
                     notificationEmail: job.notificationEmail || '',
                     role: job.title,
@@ -224,56 +190,60 @@ export const DataProvider = ({ children }) => {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         fetchDbProjects();
-    }, []);
+    }, [fetchDbProjects]);
 
-    // Merge all projects
     const projects = [...dbProjects, ...localProjects, ...initialProjects];
 
-    // Persistence effects
     useEffect(() => {
-        localStorage.setItem('hp_projects', JSON.stringify(localProjects));
+        try {
+            localStorage.setItem('hp_projects', JSON.stringify(localProjects));
+        } catch {
+            // Ignore storage quota errors
+        }
     }, [localProjects]);
 
     useEffect(() => {
-        localStorage.setItem('hp_applicants', JSON.stringify(applicants));
+        try {
+            localStorage.setItem('hp_applicants', JSON.stringify(applicants));
+        } catch {
+            // Ignore storage quota errors
+        }
     }, [applicants]);
 
-    // Project Actions
     const addProject = (project) => {
         const newProject = { ...project, id: Date.now() };
-        setLocalProjects([newProject, ...localProjects]);
+        setLocalProjects(prev => [newProject, ...prev]);
     };
 
     const updateProject = (id, updatedProject) => {
-        setLocalProjects(localProjects.map(p => p.id === id ? { ...updatedProject, id } : p));
+        setLocalProjects(prev => prev.map(p => p.id === id ? { ...updatedProject, id } : p));
     };
 
     const deleteProject = (id) => {
-        setLocalProjects(localProjects.filter(p => p.id !== id));
+        setLocalProjects(prev => prev.filter(p => p.id !== id));
     };
 
-    // Applicant Actions
     const addApplicant = (applicant) => {
         const newApplicant = { ...applicant, id: Date.now(), status: 'New' };
-        setApplicants([newApplicant, ...applicants]);
+        setApplicants(prev => [newApplicant, ...prev]);
     };
 
     const updateApplicant = (id, updatedApplicant) => {
-        setApplicants(applicants.map(a => a.id === id ? { ...updatedApplicant, id } : a));
+        setApplicants(prev => prev.map(a => a.id === id ? { ...updatedApplicant, id } : a));
     };
 
     const deleteApplicant = (id) => {
-        setApplicants(applicants.filter(a => a.id !== id));
+        setApplicants(prev => prev.filter(a => a.id !== id));
     };
 
-    // Helper to get Icon component dynamically (since we store string names in JSON)
     const getIconComponent = (iconName) => {
         const icons = { FaBitcoin, FaEthereum, FaLayerGroup, FaGamepad, FaWallet, FaGlobe };
-        return icons[iconName] || <FaGlobe />;
+        const Icon = icons[iconName] || FaGlobe;
+        return <Icon />;
     };
 
     return (

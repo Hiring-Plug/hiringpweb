@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { supabase } from './supabaseClient'
 import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import Navbar from './components/Navbar'
@@ -31,7 +31,7 @@ import { DataProvider } from './context/DataContext'
 import { AuthProvider } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import { ConfirmProvider } from './components/ConfirmDialog'
-import { useAuth } from './context/AuthContext'
+import { useAuth } from './context/useAuth'
 
 import { WagmiProvider } from 'wagmi'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -43,30 +43,23 @@ const queryClient = new QueryClient()
 // Sub-component to handle global redirects, placed INSIDE AuthProvider
 function AuthRedirectHandler() {
   const auth = useAuth();
-  
-  if (!auth) return null;
-
-  const { user, loading } = auth;
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const user = auth?.user;
+  const loading = auth?.loading;
 
   useEffect(() => {
-    if (!loading) {
-      console.log(`[Redirect-Check] user: ${!!user}, path: ${pathname}, loading: ${loading}`);
-      // Global redirect for authenticated users landing on entrance pages (Login/Signup)
-      if (user && (pathname === '/login' || pathname === '/signup')) {
-        console.log("[Redirect-Trigger] Authenticated user on auth page. Pushing to /app/profile");
-        navigate('/app/profile');
-      }
+    if (auth && !loading && user && (pathname === '/login' || pathname === '/signup')) {
+      navigate('/app/profile');
     }
-  }, [user, loading, pathname, navigate]);
+  }, [auth, user, loading, pathname, navigate]);
 
   return null;
 }
 
 function App() {
   const { pathname } = useLocation();
-  const [isConfigured, setIsConfigured] = useState(!!supabase);
+  const isConfigured = !!supabase;
 
   if (!isConfigured) {
     return (
@@ -157,6 +150,7 @@ function App() {
 
                           {/* Admin Routes */}
                           <Route path="/admin" element={<Admin />} />
+                          <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                       </main>
                       {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && pathname !== '/litepaper' && <Footer />}

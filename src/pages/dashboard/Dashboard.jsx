@@ -1,8 +1,8 @@
 
 import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { supabase } from '../../supabaseClient';
-// import { useData } from '../../context/DataContext'; // Assuming useData has some counts, or we fetch fresh
+// import { useData } from '../../context/useData'; // Assuming useData has some counts, or we fetch fresh
 import { FaBolt, FaUserEdit, FaFolderOpen, FaChartLine, FaPlusCircle, FaUsers, FaEye, FaBriefcase } from 'react-icons/fa';
 import { Link, useNavigate } from 'react-router-dom';
 import Button from '../../components/Button';
@@ -125,8 +125,6 @@ const Dashboard = () => {
             },
         ];
     };
-
-    const actions = getActions();
 
     return (
         <div className="dashboard-home">

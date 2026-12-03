@@ -1,9 +1,9 @@
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
-import { useAuth } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/useAuth';
+import { useToast } from '../context/useToast';
 import { FaMapMarkerAlt, FaLink, FaTwitter, FaGithub, FaLinkedin, FaCheckCircle, FaStar, FaBuilding, FaDiscord, FaGlobe, FaUserPlus, FaUserCheck, FaClock, FaTelegram, FaShareAlt } from 'react-icons/fa';
 import Button from '../components/Button';
 import profileCover from '../assets/7.jpg'; // Default fallback
@@ -26,20 +26,53 @@ const PublicProfile = () => {
     const [followCounts, setFollowCounts] = useState({ followers: 0, following: 0 });
     const [actionLoading, setActionLoading] = useState(false);
 
-    useEffect(() => {
-        if (username) {
-            fetchPublicProfile();
+    const fetchProjectJobs = useCallback(async (projectId) => {
+        try {
+            const { data } = await supabase
+                .from('jobs')
+                .select('*')
+                .eq('project_id', projectId)
+                .eq('status', 'open');
+            setJobs(data || []);
+        } catch (err) {
+            console.error('Error fetching jobs:', err);
         }
-    }, [username]);
+    }, []);
 
-    // Re-fetch follow status once auth session is available (handles page reload race condition)
-    useEffect(() => {
-        if (user && profile?.id) {
-            fetchFollowData(profile.id);
+    const fetchFollowData = useCallback(async (targetId) => {
+        try {
+            // Fetch counts
+            const { count: followersCount } = await supabase
+                .from('follows')
+                .select('*', { count: 'exact', head: true })
+                .eq('following_id', targetId)
+                .in('status', ['following', 'connected']);
+
+            const { count: followingCount } = await supabase
+                .from('follows')
+                .select('*', { count: 'exact', head: true })
+                .eq('follower_id', targetId)
+                .in('status', ['following', 'connected']);
+
+            setFollowCounts({ followers: followersCount || 0, following: followingCount || 0 });
+
+            // Fetch current user's relationship with target
+            if (user) {
+                const { data: followData } = await supabase
+                    .from('follows')
+                    .select('status')
+                    .eq('follower_id', user.id)
+                    .eq('following_id', targetId)
+                    .maybeSingle();
+
+                setFollowStatus(followData?.status || null);
+            }
+        } catch (err) {
+            console.error('Error fetching follow data:', err);
         }
-    }, [user, profile?.id]);
+    }, [user]);
 
-    const fetchPublicProfile = async () => {
+    const fetchPublicProfile = useCallback(async () => {
         try {
             setLoading(true);
             const { data, error: profileError } = await supabase
@@ -74,53 +107,20 @@ const PublicProfile = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [username, fetchProjectJobs, fetchFollowData]);
 
-    const fetchProjectJobs = async (projectId) => {
-        try {
-            const { data } = await supabase
-                .from('jobs')
-                .select('*')
-                .eq('project_id', projectId)
-                .eq('status', 'open');
-            setJobs(data || []);
-        } catch (err) {
-            console.error('Error fetching jobs:', err);
+    useEffect(() => {
+        if (username) {
+            fetchPublicProfile();
         }
-    };
+    }, [username, fetchPublicProfile]);
 
-    const fetchFollowData = async (targetId) => {
-        try {
-            // Fetch counts
-            const { count: followersCount } = await supabase
-                .from('follows')
-                .select('*', { count: 'exact', head: true })
-                .eq('following_id', targetId)
-                .in('status', ['following', 'connected']);
-
-            const { count: followingCount } = await supabase
-                .from('follows')
-                .select('*', { count: 'exact', head: true })
-                .eq('follower_id', targetId)
-                .in('status', ['following', 'connected']);
-
-            setFollowCounts({ followers: followersCount || 0, following: followingCount || 0 });
-
-            // Fetch current user's relationship with target
-            if (user) {
-                const { data: followData } = await supabase
-                    .from('follows')
-                    .select('status')
-                    .eq('follower_id', user.id)
-                    .eq('following_id', targetId)
-                    .maybeSingle();
-
-                setFollowStatus(followData?.status || null);
-            }
-        } catch (err) {
-            console.error('Error fetching follow data:', err);
+    // Re-fetch follow status once auth session is available (handles page reload race condition)
+    useEffect(() => {
+        if (user && profile?.id) {
+            fetchFollowData(profile.id);
         }
-    };
+    }, [user, profile?.id, fetchFollowData]);
 
     const handleShare = () => {
         const publicUrl = window.location.href;
@@ -173,11 +173,12 @@ const PublicProfile = () => {
                     .single();
 
                 // Create notification with metadata
+                const senderUsername = user.user_metadata?.username;
                 await supabase.from('notifications').insert([{
                     user_id: profile.id,
                     type: initialStatus === 'pending' ? 'application' : 'system',
-                    content: `${user.user_metadata?.username || 'Someone'} ${isProject ? 'started following' : 'wants to connect with'} you.`,
-                    link: `/u/${user.user_metadata?.username}`,
+                    content: `${senderUsername || 'Someone'} ${isProject ? 'started following' : 'wants to connect with'} you.`,
+                    link: senderUsername ? `/u/${senderUsername}` : '/app/settings',
                     metadata: initialStatus === 'pending' ? { follow_id: newFollow?.id, follower_id: user.id } : {}
                 }]);
             }
@@ -237,7 +238,7 @@ const PublicProfile = () => {
             }
         } catch (err) {
             console.error('Error starting chat:', err);
-            alert('Could not start chat. Please try again.');
+            showToast('Could not start chat. Please try again.', 'error');
         } finally {
             setActionLoading(false);
         }
@@ -301,7 +302,17 @@ const PublicProfile = () => {
                             ) : (
                                 <>
                                     {isProject ? (
-                                        <Button variant="primary" onClick={() => window.open(profile.website, '_blank')}>Visit Website</Button>
+                                        profile?.website && (
+                                            <Button
+                                                variant="primary"
+                                                onClick={() => {
+                                                    const url = /^https?:\/\//i.test(profile.website) ? profile.website : `https://${profile.website}`;
+                                                    window.open(url, '_blank', 'noopener,noreferrer');
+                                                }}
+                                            >
+                                                Visit Website
+                                            </Button>
+                                        )
                                     ) : (
                                         <Button variant="primary" onClick={handleHireMe} disabled={actionLoading}>
                                             {actionLoading ? 'Loading...' : 'Hire Me'}

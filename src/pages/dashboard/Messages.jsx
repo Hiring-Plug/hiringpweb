@@ -1,6 +1,6 @@
 
 import { useState, useEffect, useRef } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { FaPaperPlane, FaSearch, FaUser, FaCircle, FaChevronLeft } from 'react-icons/fa';
@@ -13,6 +13,7 @@ const Messages = () => {
     const [activeChat, setActiveChat] = useState(null);
     const [messages, setMessages] = useState([]);
     const [newMessage, setNewMessage] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
     const [loading, setLoading] = useState(true);
     const messagesEndRef = useRef(null);
     const messagesAreaRef = useRef(null);
@@ -28,10 +29,12 @@ const Messages = () => {
                 .on('postgres_changes', {
                     event: '*',
                     schema: 'public',
-                    table: 'conversations',
-                    filter: `or(participant1_id.eq.${user.id},participant2_id.eq.${user.id})`
-                }, () => {
-                    fetchConversations();
+                    table: 'conversations'
+                }, (payload) => {
+                    const row = payload.new || payload.old;
+                    if (row && (row.participant1_id === user.id || row.participant2_id === user.id)) {
+                        fetchConversations();
+                    }
                 })
                 .subscribe();
 
@@ -258,6 +261,14 @@ const Messages = () => {
         }
     };
 
+    const filteredConversations = conversations.filter(chat => {
+        if (!searchQuery.trim()) return true;
+        const name = (chat.otherUser?.username || '').toLowerCase();
+        const lastMsg = (chat.last_message || '').toLowerCase();
+        const query = searchQuery.toLowerCase();
+        return name.includes(query) || lastMsg.includes(query);
+    });
+
     return (
         <div className="messages-layout">
             {/* Left: Chat List */}
@@ -266,12 +277,22 @@ const Messages = () => {
                     <h2>Messages</h2>
                     <div className="search-bar">
                         <FaSearch />
-                        <input placeholder="Search..." />
+                        <input
+                            placeholder="Search..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                        />
                     </div>
                 </div>
                 <div className="convo-list">
-                    {loading ? <p className="p-4 text-center">Loading...</p> : conversations.length === 0 ? <p className="p-4 text-center text-gray-500">No messages yet.</p> : (
-                        conversations.map(chat => (
+                    {loading ? (
+                        <p className="p-4 text-center">Loading...</p>
+                    ) : filteredConversations.length === 0 ? (
+                        <p className="p-4 text-center text-gray-500">
+                            {searchQuery ? 'No matching conversations.' : 'No messages yet.'}
+                        </p>
+                    ) : (
+                        filteredConversations.map(chat => (
                             <div
                                 key={chat.id}
                                 className={`convo-item ${activeChat?.id === chat.id ? 'active' : ''}`}

@@ -1,6 +1,6 @@
 
 import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { supabase, supabaseUrl, supabaseAnonKey } from '../../supabaseClient';
 import Button from '../../components/Button';
 import { FaUser, FaSave, FaGlobe, FaTwitter, FaImage, FaCoins, FaRocket, FaUserCheck, FaUserTimes, FaUsers, FaTelegram, FaDiscord, FaLinkedin, FaWallet, FaSpinner } from 'react-icons/fa';
@@ -8,7 +8,7 @@ import { useAccount, useSignMessage, useDisconnect } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 
 const Settings = () => {
-    const { user } = useAuth();
+    const { user, requestWalletNonce } = useAuth();
     const [loading, setLoading] = useState(false);
 
     const role = user?.user_metadata?.role || 'talent';
@@ -61,7 +61,7 @@ const Settings = () => {
     const { address, isConnected } = useAccount();
     const { signMessageAsync } = useSignMessage();
     const { openConnectModal } = useConnectModal();
-    const { disconnect } = useDisconnect();
+    useDisconnect();
 
     useEffect(() => {
         if (user) {
@@ -131,8 +131,9 @@ const Settings = () => {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session) throw new Error("No active session found. Please login again.");
 
+            const { nonce, issued_at: issuedAt } = await requestWalletNonce(address);
             const domain = window.location.host;
-            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am linking this wallet to my Hiring Plug account.\n\nNonce: ${session.user.id}\nIssued At: ${new Date().toISOString()}`;
+            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am linking this wallet to my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
 
             console.log("Requesting SIWE signature...");
             const signature = await signMessageAsync({ message });
@@ -207,7 +208,7 @@ const Settings = () => {
 
     const fetchProfile = async () => {
         try {
-            const { data, error } = await supabase
+            const { data } = await supabase
                 .from('profiles')
                 .select('*')
                 .eq('id', user.id)
@@ -295,12 +296,13 @@ const Settings = () => {
 
             if (error) throw error;
 
+            const talentName = formData.username || user.user_metadata?.username;
             // Notify follower
             await supabase.from('notifications').insert([{
                 user_id: followerId,
                 type: 'system',
-                content: `${user.user_metadata?.username || 'Some talent'} approved your connection request!`,
-                link: `/u/${user.user_metadata?.username}`
+                content: `${talentName || 'A member'} approved your connection request!`,
+                link: talentName ? `/u/${talentName}` : '/app/profile'
             }]);
 
             setPendingConnections(prev => prev.filter(c => c.id !== followId));

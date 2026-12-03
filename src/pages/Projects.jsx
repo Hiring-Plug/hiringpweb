@@ -1,19 +1,22 @@
 import { useState } from 'react';
-import { FaMapMarkerAlt, FaClock, FaMoneyBillWave, FaCheckCircle, FaPaperclip, FaExternalLinkAlt, FaFire } from 'react-icons/fa';
+import { useNavigate } from 'react-router-dom';
+import { FaMapMarkerAlt, FaClock, FaMoneyBillWave, FaExternalLinkAlt, FaFire } from 'react-icons/fa';
 import { parseMarkdown } from '../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../utils/jobTracking';
 import Button from '../components/Button';
 import Modal from '../components/Modal';
 import SEO from '../components/SEO';
-import { useData } from '../context/DataContext';
-import { useAuth } from '../context/AuthContext';
+import { useData } from '../context/useData';
+import { useAuth } from '../context/useAuth';
+import { useToast } from '../context/useToast';
 
 const Projects = () => {
     const { projects, getIconComponent, loading, error } = useData();
     const { user } = useAuth();
+    const { showToast } = useToast();
+    const navigate = useNavigate();
     const [filter, setFilter] = useState('All');
     const [selectedJob, setSelectedJob] = useState(null);
-    const [applicationStep, setApplicationStep] = useState('initial');
 
     const renderLogo = (job) => {
         if (job.logoUrl) {
@@ -40,20 +43,17 @@ const Projects = () => {
         openExternalJobUrl(job.external_apply_url);
     };
 
-    const handleOneClickApply = (e) => {
-        e.preventDefault();
-
-        if (!user && applicationStep === 'initial') {
-            // If trying to fast apply without profile, prompt for login/signup
-            alert("You need a Hiring Plug Profile to Fast Apply. Please Log In or Sign Up.");
+    const handleOneClickApply = () => {
+        if (!selectedJob) return;
+        if (String(selectedJob.id).startsWith('mock-')) {
+            showToast('This is a demo listing. Sign in to apply to live ecosystem roles!', 'info');
             return;
         }
-
-        setApplicationStep('success');
-        setTimeout(() => {
-            setSelectedJob(null);
-            setApplicationStep('initial');
-        }, 3000);
+        if (!user) {
+            navigate('/login');
+            return;
+        }
+        navigate(`/app/jobs/${selectedJob.id}`);
     };
 
     return (
@@ -131,10 +131,7 @@ const Projects = () => {
             {selectedJob && (
                 <Modal
                     isOpen={!!selectedJob}
-                    onClose={() => {
-                        setSelectedJob(null);
-                        setApplicationStep('initial');
-                    }}
+                    onClose={() => setSelectedJob(null)}
                     title={null}
                     maxWidth="800px"
                 >
@@ -214,44 +211,21 @@ const Projects = () => {
                                         You will be redirected to {selectedJob.external_platform || 'the partner website'} to complete your application.
                                     </p>
                                 </div>
-                            ) : applicationStep === 'success' ? (
-                                <div className="success-message">
-                                    <FaCheckCircle className="success-icon" />
-                                    <h3>Application Sent!</h3>
-                                    <p>The team at {selectedJob.company} will receive your profile at <br /><code>{selectedJob.notificationEmail || 'their internal email'}</code>.</p>
-                                </div>
                             ) : (
-                                <>
-                                    {applicationStep === 'initial' ? (
-                                        <div className="quick-apply-actions">
-                                            <Button variant="primary" onClick={handleOneClickApply} className="full-width-btn">
-                                                {user ? 'Fast Apply with Profile' : 'Log In to Fast Apply'}
-                                            </Button>
-                                            <p className="divider-text">or</p>
-                                            <button className="text-btn" onClick={() => setApplicationStep('customized')}>
-                                                Apply as Guest (CV / Cover Letter)
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <form className="custom-apply-form" onSubmit={handleOneClickApply}>
-                                            <div className="form-group">
-                                                <label>Cover Letter</label>
-                                                <textarea rows="4" placeholder="Why are you a fit for this role?" required></textarea>
-                                            </div>
-                                            <div className="form-group">
-                                                <label>Attach CV/Portfolio</label>
-                                                <div className="file-input-wrapper">
-                                                    <FaPaperclip /> <span>Upload Resume (PDF, DOCX)</span>
-                                                    <input type="file" />
-                                                </div>
-                                            </div>
-                                            <div className="form-actions">
-                                                <button type="button" className="cancel-btn" onClick={() => setApplicationStep('initial')}>Cancel</button>
-                                                <Button variant="primary">Submit Application</Button>
-                                            </div>
-                                        </form>
+                                <div className="quick-apply-actions">
+                                    <Button variant="primary" onClick={handleOneClickApply} className="full-width-btn">
+                                        {String(selectedJob.id).startsWith('mock-')
+                                            ? 'Sample Listing (View Live Board)'
+                                            : user
+                                                ? 'Apply on Hiring Plug'
+                                                : 'Log In to Apply'}
+                                    </Button>
+                                    {!user && (
+                                        <p style={{ marginTop: '0.75rem', color: '#888', fontSize: '0.85rem' }}>
+                                            Sign in or create a talent profile to submit your CV and track applications.
+                                        </p>
                                     )}
-                                </>
+                                </div>
                             )}
                         </div>
                     </div>
@@ -261,7 +235,7 @@ const Projects = () => {
             <style>{`
 
                 /* Diagonal ribbon badge for high-demand cards */
-                .high-demand-badge {
+                .job-card .high-demand-badge {
                     display: flex;
                     align-items: center;
                     justify-content: center;
@@ -285,7 +259,7 @@ const Projects = () => {
                         inset 0 1px 0 rgba(255,255,255,0.15);
                     pointer-events: none;
                 }
-                .high-demand-badge::after {
+                .job-card .high-demand-badge::after {
                     content: '';
                     position: absolute;
                     inset: 0;
@@ -297,6 +271,18 @@ const Projects = () => {
                     );
                     background-size: 200% 100%;
                     animation: shimmerSlide 2.8s ease-in-out infinite;
+                }
+                .modal-header .high-demand-badge {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    background: rgba(255, 87, 34, 0.18);
+                    color: #ff6b2b;
+                    border: 1px solid rgba(255, 87, 34, 0.4);
+                    padding: 3px 10px;
+                    border-radius: 99px;
+                    font-size: 0.78rem;
+                    font-weight: 700;
                 }
                 @keyframes shimmerSlide {
                     0%   { background-position: 200% center; }

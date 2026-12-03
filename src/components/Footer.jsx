@@ -1,9 +1,19 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FaTwitter, FaDiscord, FaGithub, FaLinkedin, FaTelegram, FaMedium } from 'react-icons/fa';
 import WhitepaperModal from './WhitepaperModal';
 
 const Footer = () => {
     const [isWpModalOpen, setIsWpModalOpen] = useState(false);
+    const [newsletterEmail, setNewsletterEmail] = useState('');
+    const [subscribed, setSubscribed] = useState(false);
+
+    const handleSubscribe = (e) => {
+        e.preventDefault();
+        if (!newsletterEmail.trim()) return;
+        setSubscribed(true);
+        setNewsletterEmail('');
+    };
 
     return (
         <footer className="footer">
@@ -14,10 +24,19 @@ const Footer = () => {
                         <h3>Stay connected</h3>
                         <p>Get the latest Web3 career insights and opportunities.</p>
                     </div>
-                    <div className="newsletter-form">
-                        <input type="email" placeholder="Email address" className="newsletter-input" />
-                        <button className="newsletter-btn">Subscribe</button>
-                    </div>
+                    <form className="newsletter-form" onSubmit={handleSubscribe}>
+                        <input
+                            type="email"
+                            required
+                            value={newsletterEmail}
+                            onChange={(e) => setNewsletterEmail(e.target.value)}
+                            placeholder={subscribed ? "Thanks for subscribing!" : "Email address"}
+                            className="newsletter-input"
+                        />
+                        <button type="submit" className="newsletter-btn">
+                            {subscribed ? 'Subscribed' : 'Subscribe'}
+                        </button>
+                    </form>
                 </div>
             </div>
 
@@ -30,21 +49,21 @@ const Footer = () => {
                     <div className="footer-col">
                         <h4>Company</h4>
                         <ul>
-                            <li><a href="/about">About us</a></li>
-                            <li><a href="/careers">Careers</a></li>
-                            <li><a href="/press">Press</a></li>
-                            <li><a href="/contact">Contact</a></li>
-                            <li><a href="/blog">Blog</a></li>
+                            <li><Link to="/about">About us</Link></li>
+                            <li><Link to="/projects">Careers</Link></li>
+                            <li><Link to="/solutions">Solutions</Link></li>
+                            <li><a href="mailto:support@hiringplug.xyz">Contact</a></li>
+                            <li><a href="https://medium.com/@hiring_plug" target="_blank" rel="noopener noreferrer">Blog</a></li>
                         </ul>
                     </div>
                     <div className="footer-col">
                         <h4>Resources</h4>
                         <ul>
-                            <li><a href="/">Guides</a></li>
-                            <li><a href="/litepaper">Litepaper</a></li>
+                            <li><Link to="/resources">Guides</Link></li>
+                            <li><Link to="/litepaper">Litepaper</Link></li>
                             <li><a href="https://github.com/Hiring-Plug/hiringpweb/blob/main/Documents/Hiring%20Plug%20Whitepaper%201.0.0.2.pdf" target="_blank" rel="noopener noreferrer">Whitepaper</a></li>
-                            <li><a href="/communities">Community</a></li>
-                            <li><a href="/">Events</a></li>
+                            <li><Link to="/communities">Community</Link></li>
+                            <li><Link to="/resources">Events</Link></li>
                         </ul>
                     </div>
                     <div className="footer-col">

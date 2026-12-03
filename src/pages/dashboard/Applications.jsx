@@ -1,6 +1,6 @@
 
 import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { FaFileAlt, FaUser, FaBuilding, FaCheck, FaTimes, FaClock, FaChevronRight, FaAddressCard, FaComments, FaFilePdf } from 'react-icons/fa';
@@ -151,15 +151,15 @@ const Applications = () => {
 
             if (convError) throw convError;
 
-            // 4. Insert the cover letter as the first message (from the applicant's perspective usually, 
-            // but here the project owner is "starting" it, so we can set the applicant as sender 
-            // or just put it as the first item in the thread)
-            await supabase.from('messages').insert([{
-                conversation_id: newConv.id,
-                sender_id: applicantId, // The applicant "sent" the cover letter
-                receiver_id: user.id,
-                content: coverLetter
-            }]);
+            // 4. Send initial message from the project owner (RLS requires sender_id === auth.uid())
+            if (newConv) {
+                await supabase.from('messages').insert([{
+                    conversation_id: newConv.id,
+                    sender_id: user.id,
+                    receiver_id: applicantId,
+                    content: `Hi! Following up on your application (${coverLetter.slice(0, 140)}).`
+                }]);
+            }
 
             navigate('/app/messages', { state: { conversationId: newConv?.id } });
         } catch (error) {

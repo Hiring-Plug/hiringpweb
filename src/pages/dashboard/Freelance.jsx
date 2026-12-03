@@ -1,5 +1,4 @@
 
-import { useState } from 'react';
 import Button from '../../components/Button';
 import { FaBolt, FaClock, FaMoneyBillWave, FaTag } from 'react-icons/fa';
 

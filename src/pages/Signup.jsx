@@ -1,16 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
 import logo from '../assets/banner-dark-transparent.png';
-import { supabase } from '../supabaseClient';
-import { useAccount, useSignMessage, useDisconnect } from 'wagmi';
+import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../context/useToast';
 
 const Signup = () => {
-    const { signUp, signInWithWallet } = useAuth();
+    const { requestSignupOtp, resendSignupOtp, verifySignupOtp, requestWalletNonce, signInWithWallet } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
 
@@ -26,17 +25,26 @@ const Signup = () => {
         primarySkill: ''
     });
 
+    // 6-digit OTP Verification State
+    const [otpStep, setOtpStep] = useState(false);
+    const [pendingEmail, setPendingEmail] = useState('');
+    const [otpCode, setOtpCode] = useState('');
+    const [errorState, setErrorState] = useState(null); // 'wrong' | 'expired' | 'locked' | null
+    const [resendCooldown, setResendCooldown] = useState(0);
+    const [lockoutSeconds, setLockoutSeconds] = useState(0);
+    const [verifyingOtp, setVerifyingOtp] = useState(false);
+    const [resendingOtp, setResendingOtp] = useState(false);
+
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
-    const [successMsg, setSuccessMsg] = useState('');
     const [currentTestimonial, setCurrentTestimonial] = useState(0);
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+    const verifyingRef = useRef(false);
 
     // Web3 Hooks
     const { address, isConnected } = useAccount();
     const { signMessageAsync } = useSignMessage();
     const { openConnectModal } = useConnectModal();
-    const { disconnect } = useDisconnect();
 
     const skillOptions = [
         { value: 'developer', label: 'Developer' },
@@ -91,37 +99,63 @@ const Signup = () => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
     };
 
+    useEffect(() => {
+        if (resendCooldown <= 0) return;
+        const timer = setInterval(() => {
+            setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [resendCooldown]);
+
+    useEffect(() => {
+        if (lockoutSeconds <= 0) return;
+        const timer = setInterval(() => {
+            setLockoutSeconds((prev) => {
+                if (prev <= 1) {
+                    setErrorState((curr) => (curr === 'locked' ? null : curr));
+                    return 0;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [lockoutSeconds]);
+
+    const formatCountdown = (seconds) => {
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`;
+    };
+
     const handleEmailSubmit = async (e) => {
         e.preventDefault();
         setError(null);
+        setErrorState(null);
         setLoading(true);
 
         try {
-            const { error, data } = await signUp(formData.email, formData.password, {
+            const normalizedEmail = formData.email.trim().toLowerCase();
+            await requestSignupOtp(normalizedEmail, formData.password, {
                 username: formData.username,
                 role: formData.role,
                 primary_skill: formData.primarySkill
             });
 
-            if (error) throw error;
-
-            // Auto-create profile record to ensure joins work later
-            if (data?.user) {
-                await supabase.from('profiles').insert([{
-                    id: data.user.id,
-                    username: formData.username,
-                    role: formData.role,
-                    primary_skill: formData.primarySkill,
-                    updated_at: new Date()
-                }]);
-            }
-
-            if (data?.user && !data?.session) {
-                setSuccessMsg('Registration successful! Please check your email to verify your account.');
-            } else {
-                navigate('/app/settings');
-            }
+            setPendingEmail(normalizedEmail);
+            setOtpCode('');
+            setOtpStep(true);
+            setResendCooldown(60);
+            showToast('Verification code sent! Check your email.', 'success');
         } catch (err) {
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'RESEND_COOLDOWN') {
+                setResendCooldown(err.retryAfterSeconds || 60);
+                setPendingEmail(formData.email.trim().toLowerCase());
+                setOtpStep(true);
+            }
+
             // Supabase password policy errors dump a raw regex character list — intercept
             // and replace with a clear, human-readable message.
             const raw = err.message || '';
@@ -142,37 +176,93 @@ const Signup = () => {
         }
     };
 
-    // Wallet Verification Effect
-    useEffect(() => {
-        if (authMethod === 'wallet' && isConnected && address && !loading) {
-            handleWalletSignup();
-        }
-    }, [isConnected, address, authMethod]);
+    const handleVerifyOtp = async (e) => {
+        e.preventDefault();
+        if (lockoutSeconds > 0 || verifyingOtp) return;
 
-    const handleWalletSignup = async () => {
-        if (loading) return;
+        const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
+        if (cleanCode.length !== 6) {
+            setErrorState('wrong');
+            setError('Please enter the 6-digit verification code.');
+            return;
+        }
+
+        setError(null);
+        setErrorState(null);
+        setVerifyingOtp(true);
+
+        try {
+            await verifySignupOtp(pendingEmail, cleanCode);
+            showToast('Email verified! Welcome to Hiring Plug.', 'success');
+            navigate('/app/settings');
+        } catch (err) {
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'OTP_EXPIRED') {
+                setErrorState('expired');
+            } else {
+                setErrorState('wrong');
+            }
+            setError(err.message || 'Verification failed.');
+        } finally {
+            setVerifyingOtp(false);
+        }
+    };
+
+    const handleResendOtp = async () => {
+        if (resendCooldown > 0 || resendingOtp || lockoutSeconds > 0) return;
+
+        setError(null);
+        setErrorState(null);
+        setResendingOtp(true);
+
+        try {
+            await resendSignupOtp(pendingEmail);
+            setOtpCode('');
+            setResendCooldown(60);
+            showToast('A new 6-digit verification code has been sent.', 'success');
+        } catch (err) {
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'RESEND_COOLDOWN') {
+                setResendCooldown(err.retryAfterSeconds || 60);
+            }
+            setError(err.message || 'Could not resend verification code.');
+        } finally {
+            setResendingOtp(false);
+        }
+    };
+
+    const handleWalletSignup = useCallback(async () => {
+        if (verifyingRef.current || !address) return;
+        verifyingRef.current = true;
         setLoading(true);
         setError(null);
         try {
-            console.log("Starting wallet signup verification for:", address);
-            
+            const { nonce, issued_at: issuedAt } = await requestWalletNonce(address);
             const domain = window.location.host;
-            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${Date.now()}\nIssued At: ${new Date().toISOString()}`;
-            
-            console.log("Requesting signature...");
-            const signature = await signMessageAsync({ message });
-            console.log("Signature received:", signature.substring(0, 10) + "...");
+            const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
 
+            const signature = await signMessageAsync({ message });
             await signInWithWallet(address, signature, message, true);
-            console.log("Wallet sign-up successful");
             navigate('/app/profile');
         } catch (err) {
             console.error("Signature error:", err);
             setError(`Wallet verification failed: ${err.message}`);
         } finally {
             setLoading(false);
+            verifyingRef.current = false;
         }
-    };
+    }, [address, navigate, requestWalletNonce, signInWithWallet, signMessageAsync]);
+
+    // Wallet Verification Effect
+    useEffect(() => {
+        if (authMethod === 'wallet' && isConnected && address && !verifyingRef.current) {
+            handleWalletSignup();
+        }
+    }, [isConnected, address, authMethod, handleWalletSignup]);
 
     const startWalletLogin = () => {
         console.log("startWalletLogin clicked (Signup). IsConnected:", isConnected, "openConnectModal ready:", !!openConnectModal);
@@ -195,27 +285,134 @@ const Signup = () => {
         { icon: <FaGithub />, name: 'GitHub', onClick: () => showToast('GitHub Signup - Coming Soon', 'info') },
     ];
 
-    if (successMsg) {
+    if (otpStep) {
+        const isLocked = lockoutSeconds > 0;
         return (
-            <div className="signup-container success-view">
+            <div className="signup-container otp-view">
                 <div className="auth-section">
-                    <div className="auth-content text-center">
+                    <div className="auth-content">
                         <Link to="/" className="brand-logo">
                             <img src={logo} alt="Hiring Plug" />
                         </Link>
-                        <h2 className="success-title">Check Your Email</h2>
-                        <p className="success-desc">{successMsg}</p>
-                        <Link to="/login" className="back-link">Back to Login</Link>
+                        <div className="header-text">
+                            <h2 className="otp-title">Enter verification code</h2>
+                            <p>
+                                We sent a 6-digit code to <strong>{pendingEmail}</strong>. It expires in 10 minutes.
+                            </p>
+                        </div>
+
+                        {error && (
+                            <div className={`error-msg ${errorState ? `error-${errorState}` : ''}`}>
+                                {error}
+                                {isLocked && (
+                                    <div style={{ marginTop: '6px', fontWeight: 600 }}>
+                                        Try again in {formatCountdown(lockoutSeconds)}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleVerifyOtp} className="signup-form">
+                            <div className="input-group">
+                                <label htmlFor="otp-code">6-Digit Code</label>
+                                <input
+                                    id="otp-code"
+                                    type="text"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    maxLength={6}
+                                    value={otpCode}
+                                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                    placeholder="000000"
+                                    className="otp-input"
+                                    disabled={isLocked || verifyingOtp}
+                                    autoFocus
+                                    required
+                                />
+                            </div>
+
+                            <Button
+                                variant="primary"
+                                type="submit"
+                                className="signup-btn"
+                                disabled={isLocked || verifyingOtp || otpCode.length !== 6}
+                            >
+                                {verifyingOtp ? 'Verifying...' : isLocked ? 'Temporarily Locked' : 'Verify Email'}
+                            </Button>
+                        </form>
+
+                        <div className="otp-actions">
+                            <button
+                                type="button"
+                                className="resend-btn"
+                                onClick={handleResendOtp}
+                                disabled={resendCooldown > 0 || resendingOtp || isLocked}
+                            >
+                                {resendingOtp
+                                    ? 'Sending...'
+                                    : resendCooldown > 0
+                                        ? `Resend code in ${resendCooldown}s`
+                                        : 'Resend code'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="back-link-btn"
+                                onClick={() => {
+                                    setOtpStep(false);
+                                    setOtpCode('');
+                                    setError(null);
+                                    setErrorState(null);
+                                }}
+                            >
+                                <FaArrowLeft style={{ marginRight: '8px' }} /> Use a different email
+                            </button>
+                        </div>
                     </div>
                 </div>
                 <style>{`
-                    .signup-container.success-view { height: calc(100vh - 60px); display: flex; align-items: center; justify-content: center; background: #000; color: #fff; margin-top: 60px; zoom: 0.9; }
-                    .success-view .auth-section { flex: 1; display: flex; justify-content: center; }
-                    .success-title { font-size: 2rem; margin-bottom: 1rem; color: #4ade80; }
-                    .success-desc { color: #aaa; margin-bottom: 2rem; }
-                    .back-link { color: var(--primary-orange); text-decoration: underline; font-weight: 500; }
-                    .text-center { text-align: center; }
-                    .brand-logo img { height: 32px; margin-bottom: 30px; }
+                    .signup-container.otp-view { height: calc(100vh - 60px); display: flex; align-items: center; justify-content: center; background: #000; color: #fff; margin-top: 60px; zoom: 0.9; }
+                    .otp-view .auth-section { flex: 1; display: flex; justify-content: center; padding: 20px; }
+                    .otp-view .auth-content { width: 100%; max-width: 380px; }
+                    .otp-title { font-size: 1.6rem; margin-bottom: 8px; color: #fff; }
+                    .header-text p { color: #aaa; margin-bottom: 20px; font-size: 0.9rem; line-height: 1.5; }
+                    .brand-logo img { height: 32px; margin-bottom: 24px; }
+                    .signup-form { display: flex; flex-direction: column; gap: 14px; }
+                    .input-group { display: flex; flex-direction: column; gap: 6px; }
+                    .input-group label { font-size: 0.8rem; color: #fff; font-weight: 500; }
+                    .otp-input {
+                        background: #fff;
+                        border: 1px solid #e0e0e0;
+                        padding: 14px;
+                        border-radius: 10px;
+                        font-size: 1.6rem;
+                        font-weight: 700;
+                        letter-spacing: 0.45em;
+                        text-align: center;
+                        color: #000;
+                        font-variant-numeric: tabular-nums;
+                    }
+                    .otp-input:disabled { opacity: 0.6; cursor: not-allowed; }
+                    .signup-btn {
+                        margin-top: 6px;
+                        padding: 14px !important;
+                        font-size: 1rem !important;
+                        background: linear-gradient(135deg, var(--primary-orange) 0%, #ff6b1a 100%) !important;
+                        color: #fff !important;
+                        border-radius: 12px !important;
+                        font-weight: 600 !important;
+                        border: none !important;
+                        cursor: pointer !important;
+                    }
+                    .signup-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+                    .error-msg { background: rgba(231, 76, 60, 0.12); border: 1px solid #e74c3c; color: #ff6b6b; padding: 10px 12px; border-radius: 8px; margin-bottom: 16px; font-size: 0.85rem; line-height: 1.4; }
+                    .error-msg.error-expired { background: rgba(245, 158, 11, 0.12); border-color: #f59e0b; color: #fbbf24; }
+                    .error-msg.error-locked { background: rgba(220, 38, 38, 0.18); border-color: #ef4444; color: #fca5a5; }
+                    .otp-actions { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+                    .resend-btn { background: none; border: none; color: var(--primary-orange); font-size: 0.9rem; font-weight: 600; cursor: pointer; padding: 6px 10px; }
+                    .resend-btn:disabled { color: #666; cursor: not-allowed; }
+                    .back-link-btn { background: none; border: none; color: #aaa; font-size: 0.85rem; cursor: pointer; display: flex; align-items: center; justify-content: center; margin-top: 8px; }
+                    .back-link-btn:hover { color: #fff; }
                 `}</style>
             </div>
         );

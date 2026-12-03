@@ -1,22 +1,39 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { FaCheckCircle, FaExclamationCircle, FaInfoCircle, FaTimes } from 'react-icons/fa';
-
-const ToastContext = createContext();
-
-export const useToast = () => useContext(ToastContext);
+import { ToastContext } from './useToast';
 
 export const ToastProvider = ({ children }) => {
     const [toasts, setToasts] = useState([]);
+    const nextIdRef = useRef(0);
+    const timersRef = useRef(new Map());
 
-    const showToast = (message, type = 'info') => {
-        const id = Date.now();
-        setToasts(prev => [...prev, { id, message, type }]);
-        setTimeout(() => removeToast(id), 5000);
-    };
-
-    const removeToast = (id) => {
+    const removeToast = useCallback((id) => {
+        const timer = timersRef.current.get(id);
+        if (timer) {
+            clearTimeout(timer);
+            timersRef.current.delete(id);
+        }
         setToasts(prev => prev.filter(toast => toast.id !== id));
-    };
+    }, []);
+
+    const showToast = useCallback((message, type = 'info') => {
+        nextIdRef.current += 1;
+        const id = nextIdRef.current;
+        setToasts(prev => [...prev, { id, message, type }]);
+        const timer = setTimeout(() => {
+            timersRef.current.delete(id);
+            setToasts(prev => prev.filter(toast => toast.id !== id));
+        }, 5000);
+        timersRef.current.set(id, timer);
+    }, []);
+
+    useEffect(() => {
+        const timers = timersRef.current;
+        return () => {
+            timers.forEach(clearTimeout);
+            timers.clear();
+        };
+    }, []);
 
     return (
         <ToastContext.Provider value={{ showToast }}>

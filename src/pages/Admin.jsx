@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useState, useEffect, useCallback } from 'react';
+import { useAuth } from '../context/useAuth';
 import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import RichTextEditor from '../components/RichTextEditor';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../context/useToast';
 import { useNavigate } from 'react-router-dom';
 import { 
     FaTrash, FaEdit, FaPlus, FaLock, FaUser, FaBriefcase, 
@@ -46,26 +46,7 @@ const Admin = () => {
 
     const isAuthorized = user && adminEmails.length > 0 && adminEmails.includes(user.email?.toLowerCase());
 
-    // Fetch data if authorized
-    useEffect(() => {
-        if (isAuthorized) {
-            fetchData();
-        }
-    }, [user, isAuthorized]);
-
-    const fetchData = async () => {
-        setLoadingData(true);
-        try {
-            await Promise.all([fetchJobs(), fetchApplications()]);
-        } catch (err) {
-            console.error('Error fetching admin data:', err);
-            showToast('Failed to load database records.', 'error');
-        } finally {
-            setLoadingData(false);
-        }
-    };
-
-    const fetchJobs = async () => {
+    const fetchJobs = useCallback(async () => {
         if (!supabase) return;
         const { data, error } = await supabase
             .from('jobs')
@@ -77,9 +58,9 @@ const Admin = () => {
             throw error;
         }
         setDbJobs(data || []);
-    };
+    }, []);
 
-    const fetchApplications = async () => {
+    const fetchApplications = useCallback(async () => {
         if (!supabase) return;
         const { data, error } = await supabase
             .from('applications')
@@ -95,7 +76,26 @@ const Admin = () => {
             throw error;
         }
         setDbApplications(data || []);
-    };
+    }, []);
+
+    const fetchData = useCallback(async () => {
+        setLoadingData(true);
+        try {
+            await Promise.all([fetchJobs(), fetchApplications()]);
+        } catch (err) {
+            console.error('Error fetching admin data:', err);
+            showToast('Failed to load database records.', 'error');
+        } finally {
+            setLoadingData(false);
+        }
+    }, [fetchJobs, fetchApplications, showToast]);
+
+    // Fetch data if authorized
+    useEffect(() => {
+        if (isAuthorized) {
+            fetchData();
+        }
+    }, [isAuthorized, fetchData]);
 
     const handleLogoUpload = (e) => {
         const file = e.target.files[0];
@@ -136,7 +136,7 @@ const Admin = () => {
         const companyName = formData.get('company')?.trim() || (isExternal ? externalPlatform : 'Hiring Partner');
 
         const jobData = {
-            project_id: user.id,
+            project_id: currentJob?.project_id || user.id,
             title: formData.get('role'),
             company: companyName,
             category: formData.get('category'),
@@ -151,7 +151,7 @@ const Admin = () => {
             external_platform: externalPlatform,
             external_apply_url: externalApplyUrl,
             is_high_demand: isHighDemand,
-            clicks_count: currentJob?.clicks_count || 0
+            ...(currentJob ? {} : { clicks_count: 0 })
         };
 
         try {
@@ -280,13 +280,15 @@ const Admin = () => {
 
             if (convError) throw convError;
 
-            // 3. Insert initial cover letter message
-            await supabase.from('messages').insert([{
-                conversation_id: newConv.id,
-                sender_id: applicantId, // The applicant "sent" the cover letter
-                receiver_id: user.id,
-                content: coverLetter
-            }]);
+            // 3. Send initial message from the admin/project (RLS requires sender_id === auth.uid())
+            if (newConv) {
+                await supabase.from('messages').insert([{
+                    conversation_id: newConv.id,
+                    sender_id: user.id,
+                    receiver_id: applicantId,
+                    content: `Hi! Following up on your application (${coverLetter.slice(0, 140)}).`
+                }]);
+            }
 
             navigate('/app/messages', { state: { conversationId: newConv?.id } });
         } catch (error) {
