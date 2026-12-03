@@ -8,18 +8,25 @@ import logo from '../assets/banner-dark-transparent.png';
 import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useToast } from '../context/useToast';
+import { hasMissingWizardSteps } from '../utils/profileCompletion';
 
 const Login = () => {
-    const { signIn, requestWalletNonce, signInWithWallet } = useAuth();
+    const { signIn, requestLoginOtp, verifyLoginOtp, requestWalletNonce, signInWithWallet } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
 
     // Auth Method State
     const [authMethod, setAuthMethod] = useState(null); // 'email' | 'wallet' | null
+    const [emailMode, setEmailMode] = useState('code'); // 'code' | 'password'
 
     // Form State
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [otpStep, setOtpStep] = useState(false);
+    const [otpCode, setOtpCode] = useState('');
+    const [errorState, setErrorState] = useState(null); // 'wrong' | 'expired' | 'locked' | null
+    const [resendCooldown, setResendCooldown] = useState(0);
+    const [lockoutSeconds, setLockoutSeconds] = useState(0);
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
     const verifyingRef = useRef(false);
@@ -52,17 +59,149 @@ const Login = () => {
     const nextTestimonial = () => setCurrentTestimonial((prev) => (prev + 1) % testimonials.length);
     const prevTestimonial = () => setCurrentTestimonial((prev) => (prev - 1 + testimonials.length) % testimonials.length);
 
-    // Email Login Submit
+    useEffect(() => {
+        if (resendCooldown <= 0) return;
+        const timer = setInterval(() => {
+            setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [resendCooldown]);
+
+    useEffect(() => {
+        if (lockoutSeconds <= 0) return;
+        const timer = setInterval(() => {
+            setLockoutSeconds((prev) => {
+                if (prev <= 1) {
+                    setErrorState((curr) => (curr === 'locked' ? null : curr));
+                    return 0;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [lockoutSeconds]);
+
+    const formatCountdown = (seconds) => {
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`;
+    };
+
+    const navigateAfterLogin = useCallback(async (userObj) => {
+        if (!userObj?.id || !supabase) {
+            navigate('/app/dashboard');
+            return;
+        }
+        try {
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', userObj.id)
+                .maybeSingle();
+
+            const role = userObj.user_metadata?.role || profile?.role || 'talent';
+            const completed =
+                userObj.user_metadata?.onboarding_completed === true ||
+                profile?.custom_metrics?.onboarding?.completed === true;
+
+            if (!completed && hasMissingWizardSteps(profile, role)) {
+                navigate('/onboarding');
+                return;
+            }
+        } catch (err) {
+            console.warn('Post-login profile check error:', err);
+        }
+        navigate('/app/dashboard');
+    }, [navigate]);
+
+    // Email Login Submit (6-digit code or password)
     const handleEmailSubmit = async (e) => {
         e.preventDefault();
         setError(null);
+        setErrorState(null);
+        setLoading(true);
+        const normalizedEmail = email.trim().toLowerCase();
+
+        try {
+            if (emailMode === 'code') {
+                await requestLoginOtp(normalizedEmail);
+                setEmail(normalizedEmail);
+                setOtpCode('');
+                setOtpStep(true);
+                setResendCooldown(60);
+                showToast('Login code sent! Check your email.', 'success');
+            } else {
+                const { data, error: signInError } = await signIn(normalizedEmail, password);
+                if (signInError) throw signInError;
+                await navigateAfterLogin(data?.user);
+            }
+        } catch (err) {
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'RESEND_COOLDOWN') {
+                setResendCooldown(err.retryAfterSeconds || 60);
+                setEmail(normalizedEmail);
+                setOtpStep(true);
+            }
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleVerifyLoginOtp = async (e) => {
+        e.preventDefault();
+        if (lockoutSeconds > 0 || loading) return;
+
+        const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
+        if (cleanCode.length !== 6) {
+            setErrorState('wrong');
+            setError('Please enter the 6-digit login code.');
+            return;
+        }
+
+        setError(null);
+        setErrorState(null);
         setLoading(true);
         try {
-            const { error } = await signIn(email, password);
-            if (error) throw error;
-            navigate('/app/profile');
+            const res = await verifyLoginOtp(email.trim().toLowerCase(), cleanCode);
+            showToast('Signed in successfully!', 'success');
+            const { data: { user: currentUser } } = await supabase.auth.getUser();
+            await navigateAfterLogin(currentUser || { id: res?.user_id });
         } catch (err) {
-            setError(err.message);
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'OTP_EXPIRED') {
+                setErrorState('expired');
+            } else {
+                setErrorState('wrong');
+            }
+            setError(err.message || 'Verification failed.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleResendLoginOtp = async () => {
+        if (resendCooldown > 0 || loading || lockoutSeconds > 0) return;
+        setError(null);
+        setErrorState(null);
+        setLoading(true);
+        try {
+            await requestLoginOtp(email.trim().toLowerCase());
+            setOtpCode('');
+            setResendCooldown(60);
+            showToast('A new 6-digit login code has been sent.', 'success');
+        } catch (err) {
+            if (err.code === 'OTP_LOCKED') {
+                setErrorState('locked');
+                setLockoutSeconds(err.retryAfterSeconds || 900);
+            } else if (err.code === 'RESEND_COOLDOWN') {
+                setResendCooldown(err.retryAfterSeconds || 60);
+            }
+            setError(err.message || 'Could not resend login code.');
         } finally {
             setLoading(false);
         }
@@ -80,8 +219,9 @@ const Login = () => {
             const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
 
             const signature = await signMessageAsync({ message });
-            await signInWithWallet(address, signature, message, true);
-            navigate('/app/profile');
+            const res = await signInWithWallet(address, signature, message, true);
+            const { data: { user: currentUser } } = await supabase.auth.getUser();
+            await navigateAfterLogin(currentUser || { id: res?.data?.user_id });
         } catch (err) {
             console.error("Signature error:", err);
             setError(`Wallet verification failed: ${err.message}`);
@@ -89,7 +229,7 @@ const Login = () => {
             setLoading(false);
             verifyingRef.current = false;
         }
-    }, [address, navigate, requestWalletNonce, signInWithWallet, signMessageAsync]);
+    }, [address, navigateAfterLogin, requestWalletNonce, signInWithWallet, signMessageAsync]);
 
     useEffect(() => {
         if (authMethod === 'wallet' && isConnected && address && !verifyingRef.current) {
@@ -168,39 +308,114 @@ const Login = () => {
                     {/* EMAIL LOGIN SCREEN */}
                     {authMethod === 'email' && (
                         <>
-                            <form onSubmit={handleEmailSubmit} className="login-form">
-                                <div className="input-group">
-                                    <label>Email</label>
-                                    <input
-                                        type="email"
-                                        value={email}
-                                        onChange={(e) => setEmail(e.target.value)}
-                                        required
-                                        placeholder="johndoe@email.com"
-                                    />
-                                </div>
+                            {otpStep ? (
+                                <form onSubmit={handleVerifyLoginOtp} className="login-form">
+                                    <p style={{ color: '#aaa', fontSize: '0.88rem', margin: '0 0 8px' }}>
+                                        Enter the 6-digit code sent to <strong>{email}</strong>.
+                                    </p>
+                                    <div className="input-group">
+                                        <label>6-Digit Login Code</label>
+                                        <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            autoComplete="one-time-code"
+                                            maxLength={6}
+                                            value={otpCode}
+                                            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                            placeholder="000000"
+                                            disabled={lockoutSeconds > 0 || loading}
+                                            style={{ textAlign: 'center', fontSize: '1.4rem', fontWeight: 700, letterSpacing: '0.4em' }}
+                                            autoFocus
+                                            required
+                                        />
+                                    </div>
 
-                                <div className="input-group">
-                                    <label>Password</label>
-                                    <input
-                                        type="password"
-                                        value={password}
-                                        onChange={(e) => setPassword(e.target.value)}
-                                        required
-                                        placeholder="••••••••"
-                                    />
-                                </div>
+                                    {lockoutSeconds > 0 && (
+                                        <div style={{ color: '#fca5a5', fontSize: '0.82rem', fontWeight: 600 }}>
+                                            Locked — try again in {formatCountdown(lockoutSeconds)}
+                                        </div>
+                                    )}
 
-                                <div className="forgot-pass">
-                                    <button type="button" onClick={handleForgotPassword} className="back-link-btn" style={{ marginLeft: 'auto', fontSize: '0.85rem' }}>
-                                        Forgot Password
+                                    <Button variant="primary" type="submit" className="signin-btn" disabled={loading || lockoutSeconds > 0 || otpCode.length !== 6}>
+                                        {loading ? 'Verifying...' : lockoutSeconds > 0 ? 'Temporarily Locked' : 'Verify & Sign In'}
+                                    </Button>
+
+                                    <button
+                                        type="button"
+                                        className="back-link-btn"
+                                        onClick={handleResendLoginOtp}
+                                        disabled={resendCooldown > 0 || loading || lockoutSeconds > 0}
+                                        style={{ color: resendCooldown > 0 ? '#666' : 'var(--primary-orange)' }}
+                                    >
+                                        {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend code'}
                                     </button>
-                                </div>
 
-                                <Button variant="primary" type="submit" className="signin-btn" disabled={loading}>
-                                    {loading ? 'Signing in...' : 'Sign in'}
-                                </Button>
-                            </form>
+                                    <button
+                                        type="button"
+                                        className="back-link-btn"
+                                        onClick={() => {
+                                            setOtpStep(false);
+                                            setOtpCode('');
+                                            setError(null);
+                                            setErrorState(null);
+                                        }}
+                                    >
+                                        <FaArrowLeft style={{ marginRight: '8px' }} /> Change email
+                                    </button>
+                                </form>
+                            ) : (
+                                <form onSubmit={handleEmailSubmit} className="login-form">
+                                    <div className="input-group">
+                                        <label>Email</label>
+                                        <input
+                                            type="email"
+                                            value={email}
+                                            onChange={(e) => setEmail(e.target.value)}
+                                            required
+                                            placeholder="johndoe@email.com"
+                                        />
+                                    </div>
+
+                                    {emailMode === 'password' && (
+                                        <>
+                                            <div className="input-group">
+                                                <label>Password</label>
+                                                <input
+                                                    type="password"
+                                                    value={password}
+                                                    onChange={(e) => setPassword(e.target.value)}
+                                                    required
+                                                    placeholder="••••••••"
+                                                />
+                                            </div>
+
+                                            <div className="forgot-pass">
+                                                <button type="button" onClick={handleForgotPassword} className="back-link-btn" style={{ marginLeft: 'auto', fontSize: '0.85rem' }}>
+                                                    Forgot Password
+                                                </button>
+                                            </div>
+                                        </>
+                                    )}
+
+                                    <Button variant="primary" type="submit" className="signin-btn" disabled={loading || lockoutSeconds > 0}>
+                                        {loading
+                                            ? (emailMode === 'code' ? 'Sending Code...' : 'Signing in...')
+                                            : (emailMode === 'code' ? 'Send 6-Digit Code' : 'Sign in')}
+                                    </Button>
+
+                                    <button
+                                        type="button"
+                                        className="back-link-btn"
+                                        onClick={() => {
+                                            setError(null);
+                                            setErrorState(null);
+                                            setEmailMode(emailMode === 'code' ? 'password' : 'code');
+                                        }}
+                                    >
+                                        {emailMode === 'code' ? 'Sign in with password instead' : 'Sign in with 6-digit code instead'}
+                                    </button>
+                                </form>
+                            )}
 
                             <div className="social-auth">
                                 {socialMethods.map((method, index) => (

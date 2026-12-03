@@ -234,8 +234,8 @@ serve(async (req) => {
       }, 429, corsHeaders);
     }
 
-    // 1. SEND / RESEND CODE
-    if (action === 'send' || action === 'resend') {
+    // 1. SEND / RESEND / LOGIN CODE
+    if (action === 'send' || action === 'resend' || action === 'login_send') {
       const cooldownRemaining = await getResendCooldownRemaining(supabaseAdmin, rawEmail, nowMs);
       if (cooldownRemaining > 0) {
         return jsonResponse({
@@ -248,7 +248,15 @@ serve(async (req) => {
       const existingUser = await findAuthUserByEmail(supabaseAdmin, rawEmail);
       let userId: string;
 
-      if (action === 'send') {
+      if (action === 'login_send') {
+        if (!existingUser) {
+          return jsonResponse({
+            error: 'No account found with this email. Please sign up first.',
+            code: 'USER_NOT_FOUND',
+          }, 404, corsHeaders);
+        }
+        userId = existingUser.id;
+      } else if (action === 'send') {
         const password = typeof body?.password === 'string' ? body.password : '';
         const username = typeof body?.username === 'string' ? body.username.trim() : '';
         const role = body?.role === 'project' ? 'project' : 'talent';
@@ -275,6 +283,7 @@ serve(async (req) => {
               username: username || existingUser.user_metadata?.username,
               role,
               primary_skill: primarySkill,
+              onboarding_completed: false,
             },
           });
           if (updateErr) throw updateErr;
@@ -288,6 +297,7 @@ serve(async (req) => {
               username,
               role,
               primary_skill: primarySkill,
+              onboarding_completed: false,
             },
           });
           if (createErr) throw createErr;
@@ -444,20 +454,28 @@ serve(async (req) => {
       });
       if (confirmErr) throw confirmErr;
 
-      // Ensure profile record exists
-      const meta = authUser.user_metadata || {};
-      const { error: profileErr } = await supabaseAdmin
+      // Ensure profile record exists without overwriting an existing user's profile
+      const { data: existingProfile } = await supabaseAdmin
         .from('profiles')
-        .upsert([{
-          id: authUser.id,
-          username: meta.username || rawEmail.split('@')[0],
-          role: meta.role || 'talent',
-          primary_skill: meta.primary_skill || '',
-          updated_at: nowIso,
-        }], { onConflict: 'id' });
+        .select('id')
+        .eq('id', authUser.id)
+        .maybeSingle();
 
-      if (profileErr) {
-        console.error('[signup-otp] Profile upsert error:', profileErr.message);
+      if (!existingProfile) {
+        const meta = authUser.user_metadata || {};
+        const { error: profileErr } = await supabaseAdmin
+          .from('profiles')
+          .insert([{
+            id: authUser.id,
+            username: meta.username || rawEmail.split('@')[0],
+            role: meta.role || 'talent',
+            primary_skill: meta.primary_skill || '',
+            updated_at: nowIso,
+          }]);
+
+        if (profileErr) {
+          console.error('[signup-otp] Profile insert error:', profileErr.message);
+        }
       }
 
       const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({

@@ -95,6 +95,13 @@ export const AuthProvider = ({ children }) => {
         });
     };
 
+    const requestLoginOtp = async (email) => {
+        return invokeSignupOtp({
+            action: 'login_send',
+            email,
+        });
+    };
+
     const verifySignupOtp = async (email, code) => {
         const data = await invokeSignupOtp({
             action: 'verify',
@@ -194,6 +201,8 @@ export const AuthProvider = ({ children }) => {
         requestSignupOtp,
         resendSignupOtp,
         verifySignupOtp,
+        requestLoginOtp,
+        verifyLoginOtp: verifySignupOtp,
         signIn,
         requestWalletNonce,
         signInWithWallet,

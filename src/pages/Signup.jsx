@@ -193,8 +193,8 @@ const Signup = () => {
 
         try {
             await verifySignupOtp(pendingEmail, cleanCode);
-            showToast('Email verified! Welcome to Hiring Plug.', 'success');
-            navigate('/app/settings');
+            showToast('Email verified! Let\'s set up your profile.', 'success');
+            navigate('/onboarding');
         } catch (err) {
             if (err.code === 'OTP_LOCKED') {
                 setErrorState('locked');

@@ -3,17 +3,22 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { supabase } from '../../supabaseClient';
 // import { useData } from '../../context/useData'; // Assuming useData has some counts, or we fetch fresh
-import { FaBolt, FaUserEdit, FaFolderOpen, FaChartLine, FaPlusCircle, FaUsers, FaEye, FaBriefcase } from 'react-icons/fa';
+import { FaBolt, FaUserEdit, FaFolderOpen, FaChartLine, FaPlusCircle, FaUsers, FaEye, FaBriefcase, FaCheckCircle } from 'react-icons/fa';
 import { Link, useNavigate } from 'react-router-dom';
 import Button from '../../components/Button';
 import Skeleton from '../../components/Skeleton';
 import ManageJobs from './ManageJobs';
+import { calculateProfileCompletion } from '../../utils/profileCompletion';
 
 const Dashboard = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const role = user?.user_metadata?.role || 'talent';
     const [loading, setLoading] = useState(true);
+    const [profileCompletion, setProfileCompletion] = useState({ percentage: 0, missingFields: [] });
+    const [isOnboardingComplete, setIsOnboardingComplete] = useState(
+        user?.user_metadata?.onboarding_completed === true,
+    );
 
     // Stats State
     const [stats, setStats] = useState([
@@ -28,9 +33,14 @@ const Dashboard = () => {
 
     const fetchStats = async () => {
         try {
-            // 1. Profile Views from Profile Table
-            const { data: profile } = await supabase.from('profiles').select('views_count').eq('id', user.id).single();
+            // 1. Profile Views & Completion from Profile Table
+            const { data: profile } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
             const views = profile?.views_count || 0;
+            setProfileCompletion(calculateProfileCompletion(profile, role));
+            setIsOnboardingComplete(
+                user?.user_metadata?.onboarding_completed === true ||
+                profile?.custom_metrics?.onboarding?.completed === true,
+            );
 
             if (role === 'project') {
                 // Project Stats: Applicants count, Job count
@@ -157,6 +167,53 @@ const Dashboard = () => {
                 </div>
             </div>
 
+            {/* Profile Completion Card */}
+            {!loading && (
+                <div className="completion-card">
+                    <div className="completion-top">
+                        <div>
+                            <div className="completion-title-row">
+                                <h3>Profile Completion</h3>
+                                {isOnboardingComplete && (
+                                    <span className="completed-badge">
+                                        <FaCheckCircle /> Profile Complete
+                                    </span>
+                                )}
+                            </div>
+                            {profileCompletion.missingFields.length > 0 ? (
+                                <p className="completion-sub">
+                                    Add {profileCompletion.missingFields.slice(0, 3).join(', ')}
+                                    {profileCompletion.missingFields.length > 3
+                                        ? ` (+${profileCompletion.missingFields.length - 3} more)`
+                                        : ''}{' '}
+                                    to reach 100%.
+                                </p>
+                            ) : (
+                                <p className="completion-sub">Your profile is 100% complete and ready to stand out.</p>
+                            )}
+                        </div>
+                        <div className="completion-right">
+                            <span className="completion-pct">{profileCompletion.percentage}%</span>
+                            {!isOnboardingComplete && profileCompletion.percentage < 100 ? (
+                                <Button variant="primary" size="sm" onClick={() => navigate('/onboarding')}>
+                                    Complete Missing Steps
+                                </Button>
+                            ) : profileCompletion.percentage < 100 ? (
+                                <Button variant="outline" size="sm" onClick={() => navigate('/app/settings')}>
+                                    Improve Profile
+                                </Button>
+                            ) : null}
+                        </div>
+                    </div>
+                    <div className="completion-track">
+                        <div
+                            className="completion-fill"
+                            style={{ width: `${profileCompletion.percentage}%` }}
+                        />
+                    </div>
+                </div>
+            )}
+
             {/* Content Split */}
             <div className="dashboard-grid">
                 <div className="main-col">
@@ -238,6 +295,57 @@ const Dashboard = () => {
                 .stat-item { display: flex; flex-direction: column; align-items: center; }
                 .stat-value { font-size: 2rem; font-weight: 700; }
                 .stat-label { color: #666; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; margin-top: 5px; }
+
+                .completion-card {
+                    background: #111;
+                    border: 1px solid #262626;
+                    border-radius: 12px;
+                    padding: 1.25rem 1.5rem;
+                    margin-bottom: 2rem;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 12px;
+                }
+                .completion-top {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 16px;
+                    flex-wrap: wrap;
+                }
+                .completion-title-row {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    flex-wrap: wrap;
+                }
+                .completion-title-row h3 { margin: 0; font-size: 1.05rem; color: #fff; }
+                .completed-badge {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    font-size: 0.75rem;
+                    font-weight: 600;
+                    padding: 3px 10px;
+                    border-radius: 999px;
+                    background: rgba(74, 222, 128, 0.14);
+                    border: 1px solid rgba(74, 222, 128, 0.35);
+                    color: #4ade80;
+                }
+                .completion-sub { margin: 4px 0 0; font-size: 0.85rem; color: #888; }
+                .completion-right { display: flex; align-items: center; gap: 12px; }
+                .completion-pct { font-size: 1.4rem; font-weight: 700; color: var(--primary-orange); }
+                .completion-track {
+                    height: 8px;
+                    background: #1e1e1e;
+                    border-radius: 999px;
+                    overflow: hidden;
+                }
+                .completion-fill {
+                    height: 100%;
+                    background: linear-gradient(90deg, var(--primary-orange), #ff7a33);
+                    transition: width 0.3s ease;
+                }
 
                 .dashboard-grid {
                     display: grid;

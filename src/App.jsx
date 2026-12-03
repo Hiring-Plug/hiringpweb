@@ -12,6 +12,7 @@ import Admin from './pages/Admin'
 import Communities from './pages/Communities'
 import Login from './pages/Login'
 import Signup from './pages/Signup'
+import Onboarding from './pages/Onboarding'
 import Litepaper from './pages/Litepaper'
 import DashboardLayout from './components/DashboardLayout'
 import Dashboard from './pages/dashboard/Dashboard'
@@ -50,7 +51,8 @@ function AuthRedirectHandler() {
 
   useEffect(() => {
     if (auth && !loading && user && (pathname === '/login' || pathname === '/signup')) {
-      navigate('/app/profile');
+      const needsOnboarding = user.user_metadata?.onboarding_completed === false;
+      navigate(needsOnboarding ? '/onboarding' : '/app/profile');
     }
   }, [auth, user, loading, pathname, navigate]);
 
@@ -111,8 +113,8 @@ function App() {
                   <ConfirmProvider>
                     <ScrollToTop />
                     <div className="app-container">
-                      {/* Hide Navbar/Footer for Admin AND Dashboard routes to give full app feel */}
-                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && <Navbar />}
+                      {/* Hide Navbar/Footer for Admin, Onboarding AND Dashboard routes to give full app feel */}
+                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && <Navbar />}
 
                       <main style={{ minHeight: '80vh' }}>
                         <Routes>
@@ -126,6 +128,11 @@ function App() {
                           <Route path="/communities" element={<Communities />} />
                           <Route path="/login" element={<Login />} />
                           <Route path="/signup" element={<Signup />} />
+                          <Route path="/onboarding" element={
+                            <ProtectedRoute>
+                              <Onboarding />
+                            </ProtectedRoute>
+                          } />
                           <Route path="/litepaper" element={<Litepaper />} />
                           <Route path="/u/:username" element={<PublicProfile />} />
 
@@ -153,7 +160,7 @@ function App() {
                           <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                       </main>
-                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && pathname !== '/litepaper' && <Footer />}
+                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && pathname !== '/litepaper' && <Footer />}
                     </div>
                   </ConfirmProvider>
                 </ToastProvider>
