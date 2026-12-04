@@ -4,6 +4,7 @@ import { useAuth } from '../context/useAuth';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
 import logo from '../assets/banner-dark-transparent.png';
+import { supabase } from '../supabaseClient';
 import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useToast } from '../context/useToast';
@@ -131,12 +132,36 @@ const Signup = () => {
         e.preventDefault();
         setError(null);
         setErrorState(null);
+
+        const cleanUsername = formData.username.trim();
+        if (!cleanUsername) {
+            setError('Please enter a username.');
+            return;
+        }
+        if (!formData.primarySkill) {
+            setError('Please select your primary focus.');
+            return;
+        }
+
         setLoading(true);
 
         try {
+            if (supabase) {
+                const { data: taken } = await supabase
+                    .from('profiles')
+                    .select('id')
+                    .ilike('username', cleanUsername)
+                    .maybeSingle();
+                if (taken) {
+                    setError('This username is already taken. Please choose another one.');
+                    setLoading(false);
+                    return;
+                }
+            }
+
             const normalizedEmail = formData.email.trim().toLowerCase();
             await requestSignupOtp(normalizedEmail, formData.password, {
-                username: formData.username,
+                username: cleanUsername,
                 role: formData.role,
                 primary_skill: formData.primarySkill
             });
@@ -168,6 +193,8 @@ const Signup = () => {
                 setError(
                     'Password must be at least 8 characters and include: an uppercase letter (A–Z), a lowercase letter (a–z), a number (0–9), and a special character (e.g. !@#$%).'
                 );
+            } else if (raw.toLowerCase().includes('database error creating new user')) {
+                setError('Could not create account. That username may already be taken or invalid—please try a different username.');
             } else {
                 setError(raw);
             }
