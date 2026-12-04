@@ -4,8 +4,8 @@ const Skeleton = ({ width, height, borderRadius, circle, className = '', style =
     const baseStyle = {
         width: width || '100%',
         height: height || '1rem',
-        borderRadius: circle ? '50%' : (borderRadius || '4px'),
-        ...style
+        borderRadius: circle ? 'var(--radius-full)' : (borderRadius || 'var(--radius)'),
+        ...style,
     };
 
     return (

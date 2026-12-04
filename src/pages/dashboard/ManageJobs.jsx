@@ -161,41 +161,42 @@ const ManageJobs = () => {
                     margin-bottom: 2rem;
                     gap: 1rem;
                 }
-                .panel-header h3 { margin: 0 0 4px 0; font-size: 1.25rem; color: #fff; }
-                .panel-header p { margin: 0; color: #666; font-size: 0.9rem; }
+                .panel-header h3 { margin: 0 0 4px 0; font-size: var(--text-xl); color: var(--color-text); }
+                .panel-header p { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
                 
-                .loading-state { text-align: center; color: #555; padding: 2rem; }
+                .loading-state { text-align: center; color: var(--color-text-subtle); padding: var(--space-8); }
                 
                 .empty-state {
-                    color: #555;
+                    color: var(--color-text-muted);
                     text-align: center;
-                    padding: 3rem 1rem;
-                    background: rgba(255,255,255,0.02);
-                    border: 1px dashed #222;
-                    border-radius: 12px;
+                    padding: var(--space-8) var(--space-4);
+                    background: var(--color-surface);
+                    border: 1px dashed var(--color-border-strong);
+                    border-radius: var(--radius);
                     display: flex;
                     flex-direction: column;
                     align-items: center;
-                    gap: 1rem;
+                    gap: var(--space-4);
                 }
-                .empty-icon { font-size: 2.5rem; opacity: 0.2; }
+                .empty-icon { font-size: 2.5rem; opacity: 0.4; color: var(--color-primary); }
 
                 .jobs-list-vertical {
                     display: flex;
                     flex-direction: column;
-                    gap: 1rem;
+                    gap: var(--space-4);
                 }
                 
                 .professional-job-card {
-                    background: #111;
-                    border: 1px solid #1a1a1a;
-                    border-radius: 12px;
-                    padding: 1.25rem;
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-5);
+                    box-shadow: var(--shadow-sm);
                     transition: all 0.2s ease;
                 }
                 .professional-job-card:hover {
-                    border-color: #333;
-                    background: #141414;
+                    border-color: var(--color-primary-border);
+                    background: var(--color-surface-elevated);
                     transform: translateX(4px);
                 }
                 

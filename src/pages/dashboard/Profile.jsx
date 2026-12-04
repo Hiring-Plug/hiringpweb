@@ -1,686 +1,1515 @@
-
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../context/useToast';
 import { supabase } from '../../supabaseClient';
-import { FaCamera, FaMapMarkerAlt, FaLink, FaTwitter, FaGithub, FaLinkedin, FaPen, FaBriefcase, FaHeart, FaGlobe, FaStar, FaCheckCircle, FaBuilding, FaDiscord, FaShareAlt, FaCopy, FaTelegram } from 'react-icons/fa';
+import { extractCvText } from '../../utils/cvExtractor';
+import { calculateProfileCompletion } from '../../utils/profileCompletion';
+import { formatSocialLink } from '../../utils/socialLinks';
 import Button from '../../components/Button';
-import profileCover from '../../assets/7.jpg'; // Default fallback
+import Card from '../../components/Card';
+import Badge from '../../components/Badge';
+import Skeleton from '../../components/Skeleton';
+import {
+    FaMapMarkerAlt,
+    FaLink,
+    FaTwitter,
+    FaLinkedin,
+    FaPen,
+    FaGlobe,
+    FaCheckCircle,
+    FaBuilding,
+    FaDiscord,
+    FaShareAlt,
+    FaTelegram,
+    FaPlus,
+    FaTimes,
+    FaTrash,
+    FaCloudUploadAlt,
+    FaSpinner,
+    FaGraduationCap,
+    FaBriefcase,
+    FaFileAlt,
+    FaCamera,
+} from 'react-icons/fa';
+import { useNavigate } from 'react-router-dom';
 import blucmk from '../../assets/blucmk.png';
 import goldcmk from '../../assets/goldcmk.png';
-import { useNavigate } from 'react-router-dom';
-import Skeleton from '../../components/Skeleton';
-import { formatSocialLink } from '../../utils/socialLinks';
+
+const EMPTY_PROFILE = {
+    username: '',
+    full_name: '',
+    primary_skill: '',
+    location: '',
+    bio: '',
+    website: '',
+    avatar_url: '',
+    banner_url: '',
+    skills: [],
+    experience: [],
+    education: [],
+    services: '',
+    tvl: '',
+    funding: '',
+    social_links: {
+        twitter: '',
+        linkedin: '',
+        telegram: '',
+        discord: '',
+    },
+    custom_metrics: {},
+};
 
 const Profile = () => {
     const { user } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
+
+    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+    const isProject = role === 'project';
+
     const [loading, setLoading] = useState(true);
-    const [jobs, setJobs] = useState([]);
+    const [savingSection, setSavingSection] = useState(null);
+    const [profile, setProfile] = useState(EMPTY_PROFILE);
     const [followCounts, setFollowCounts] = useState({ followers: 0, following: 0 });
+    const [jobs, setJobs] = useState([]);
 
-    // Profile State
-    const [profile, setProfile] = useState({
-        username: '',
-        website: '',
-        bio: '',
-        skills: '',       // Talent
-        services: '',     // Project
-        role: '',         // Talent Job Title
-        location: '',
-        banner_url: '',
-        avatar_url: '',
-        custom_metrics: {}, // { tvl: '$10M', funding: 'Series A' }
-        social_links: {},
-        bg_color: '',     // Project Branding ?
-    });
+    // Inline editing state: 'about' | 'skills' | 'experience' | 'education' | 'links' | null
+    const [editingSection, setEditingSection] = useState(null);
+    const [draftAbout, setDraftAbout] = useState({ full_name: '', primary_skill: '', location: '', bio: '' });
+    const [draftSkills, setDraftSkills] = useState([]);
+    const [skillInput, setSkillInput] = useState('');
+    const [draftServices, setDraftServices] = useState('');
+    const [draftExperience, setDraftExperience] = useState([]);
+    const [draftEducation, setDraftEducation] = useState([]);
+    const [draftLinks, setDraftLinks] = useState({ website: '', twitter: '', linkedin: '', telegram: '', discord: '' });
 
-    const isProject = user?.user_metadata?.role === 'project';
-    const roleLabel = isProject ? 'Project' : 'Talent';
+    // Avatar upload
+    const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-    useEffect(() => {
-        if (user) {
-            fetchProfile();
-            fetchFollowData();
-            if (isProject) fetchJobs();
+    // Re-upload CV modal & review state
+    const [cvModalOpen, setCvModalOpen] = useState(false);
+    const [cvFileName, setCvFileName] = useState('');
+    const [parsingCv, setParsingCv] = useState(false);
+    const [cvParseError, setCvParseError] = useState(null);
+    const [parsedCvDraft, setParsedCvDraft] = useState(null);
+    const [cvDraftSkillInput, setCvDraftSkillInput] = useState('');
+
+    const fetchProfileData = useCallback(async () => {
+        if (!user?.id || !supabase) {
+            setLoading(false);
+            return;
         }
-    }, [user]);
-
-    const fetchFollowData = async () => {
         try {
-            const { count: followersCount } = await supabase
-                .from('follows')
-                .select('*', { count: 'exact', head: true })
-                .eq('following_id', user.id)
-                .in('status', ['following', 'connected']);
-
-            const { count: followingCount } = await supabase
-                .from('follows')
-                .select('*', { count: 'exact', head: true })
-                .eq('follower_id', user.id)
-                .in('status', ['following', 'connected']);
+            const [{ data: profileRow }, { count: followersCount }, { count: followingCount }] = await Promise.all([
+                supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+                supabase
+                    .from('follows')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('following_id', user.id)
+                    .in('status', ['following', 'connected']),
+                supabase
+                    .from('follows')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('follower_id', user.id)
+                    .in('status', ['following', 'connected']),
+            ]);
 
             setFollowCounts({ followers: followersCount || 0, following: followingCount || 0 });
-        } catch (err) {
-            console.error('Error fetching follow data:', err);
-        }
-    };
 
-    const fetchProfile = async () => {
-        try {
-            const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
-            if (data) {
-                setProfile({
-                    username: data.username || user.user_metadata?.username,
-                    website: data.website,
-                    bio: data.bio,
-                    skills: Array.isArray(data.skills) ? data.skills : (data.skills ? data.skills.split(',') : []),
-                    services: data.services || '',
-                    role: data.primary_skill || (isProject ? 'Web3 Protocol' : 'Product Designer'),
-                    location: user.user_metadata?.location || 'Remote',
-                    banner_url: data.banner_url || user.user_metadata?.banner_url,
-                    avatar_url: data.avatar_url,
-                    experience: data.experience || [],
-                    custom_metrics: data.custom_metrics || {},
-                    tvl: data.tvl,
-                    funding: data.funding,
-                    social_links: data.social_links || {},
-                });
+            const parsedSkills = Array.isArray(profileRow?.skills)
+                ? profileRow.skills
+                : typeof profileRow?.skills === 'string'
+                    ? profileRow.skills.split(',').map((s) => s.trim()).filter(Boolean)
+                    : [];
+
+            setProfile({
+                ...EMPTY_PROFILE,
+                username: profileRow?.username || user.user_metadata?.username || '',
+                full_name: profileRow?.full_name || user.user_metadata?.full_name || '',
+                primary_skill: profileRow?.primary_skill || user.user_metadata?.primary_skill || '',
+                location: profileRow?.location || user.user_metadata?.location || '',
+                bio: profileRow?.bio || '',
+                website: profileRow?.website || '',
+                avatar_url: profileRow?.avatar_url || '',
+                banner_url: profileRow?.banner_url || '',
+                skills: parsedSkills,
+                experience: Array.isArray(profileRow?.experience) ? profileRow.experience : [],
+                education: Array.isArray(profileRow?.custom_metrics?.education)
+                    ? profileRow.custom_metrics.education
+                    : [],
+                services: profileRow?.services || '',
+                tvl: profileRow?.tvl || '',
+                funding: profileRow?.funding || '',
+                social_links: {
+                    twitter: profileRow?.social_links?.twitter || '',
+                    linkedin: profileRow?.social_links?.linkedin || '',
+                    telegram: profileRow?.social_links?.telegram || '',
+                    discord: profileRow?.social_links?.discord || '',
+                },
+                custom_metrics: profileRow?.custom_metrics || {},
+            });
+
+            if (isProject) {
+                const { data: projectJobs } = await supabase
+                    .from('jobs')
+                    .select('id, title, type, location')
+                    .eq('project_id', user.id)
+                    .eq('status', 'open');
+                setJobs(projectJobs || []);
             }
-        } catch (error) {
-            console.error('Error fetching profile:', error);
-        } finally {
-            if (!isProject) setLoading(false);
-        }
-    };
-
-    const fetchJobs = async () => {
-        try {
-            const { data } = await supabase.from('jobs').select('*').eq('project_id', user.id).eq('status', 'open');
-            setJobs(data || []);
+        } catch (err) {
+            console.error('Error loading profile:', err);
         } finally {
             setLoading(false);
         }
+    }, [user, isProject]);
+
+    useEffect(() => {
+        fetchProfileData();
+    }, [fetchProfileData]);
+
+    const saveProfileUpdates = async (sectionName, dbPatch, nextLocalState, metaPatch = null) => {
+        if (!user?.id || !supabase) return;
+        setSavingSection(sectionName);
+        try {
+            const payload = {
+                id: user.id,
+                role,
+                ...dbPatch,
+                updated_at: new Date().toISOString(),
+            };
+            const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
+            if (error) throw error;
+
+            if (metaPatch) {
+                await supabase.auth.updateUser({ data: metaPatch });
+            }
+
+            setProfile((prev) => ({ ...prev, ...nextLocalState }));
+            setEditingSection(null);
+            showToast('Profile updated!', 'success');
+        } catch (err) {
+            showToast(err.message || 'Could not save changes.', 'error');
+        } finally {
+            setSavingSection(null);
+        }
     };
 
-    // Stats Logic
-    const stats = isProject ? [
-        profile.tvl ? { label: 'TVL', value: profile.tvl } : null,
-        profile.funding ? { label: 'Funding', value: profile.funding } : null,
-        { label: 'Rating', value: '4.9/5' }, // Mock rating for now
-    ].filter(Boolean) : [
-        { label: 'Job Success', value: '98%' },
-        { label: 'On-time', value: '100%' },
-        { label: 'Rating', value: '5.0' },
-    ];
+    const handleAvatarUpload = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file || !user?.id || !supabase) return;
+        try {
+            setUploadingAvatar(true);
+            const ext = file.name.split('.').pop();
+            const filePath = `${user.id}/${Date.now()}.${ext}`;
+            const { error: uploadError } = await supabase.storage.from('avatars').upload(filePath, file);
+            if (uploadError) throw uploadError;
 
-    const handleEdit = () => navigate('/app/settings');
+            const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filePath);
+            await saveProfileUpdates('avatar', { avatar_url: publicUrl }, { avatar_url: publicUrl }, { avatar_url: publicUrl });
+        } catch (err) {
+            showToast(err.message || 'Image upload failed.', 'error');
+        } finally {
+            setUploadingAvatar(false);
+        }
+    };
+
+    // Open inline editors
+    const openAboutEdit = () => {
+        setDraftAbout({
+            full_name: profile.full_name,
+            primary_skill: profile.primary_skill,
+            location: profile.location,
+            bio: profile.bio,
+        });
+        setEditingSection('about');
+    };
+
+    const openSkillsEdit = () => {
+        setDraftSkills([...profile.skills]);
+        setDraftServices(profile.services);
+        setSkillInput('');
+        setEditingSection('skills');
+    };
+
+    const openExperienceEdit = () => {
+        setDraftExperience(profile.experience.map((e) => ({ ...e })));
+        setEditingSection('experience');
+    };
+
+    const openEducationEdit = () => {
+        setDraftEducation(profile.education.map((e) => ({ ...e })));
+        setEditingSection('education');
+    };
+
+    const openLinksEdit = () => {
+        setDraftLinks({
+            website: profile.website,
+            twitter: profile.social_links.twitter,
+            linkedin: profile.social_links.linkedin,
+            telegram: profile.social_links.telegram,
+            discord: profile.social_links.discord,
+        });
+        setEditingSection('links');
+    };
 
     const handleShare = () => {
+        if (!profile.username) return;
         const publicUrl = `${window.location.origin}/u/${profile.username}`;
         navigator.clipboard.writeText(publicUrl);
-        showToast('Profile link copied!', 'success');
+        showToast('Public profile link copied!', 'success');
     };
 
+    // CV Re-upload Flow (reusing cvExtractor + parse-cv + editable review step)
+    const handleCvFileChange = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file || !supabase) return;
+
+        setCvFileName(file.name);
+        setCvParseError(null);
+        setParsedCvDraft(null);
+        setParsingCv(true);
+
+        try {
+            const extractedText = await extractCvText(file);
+            const { data, error: fnError } = await supabase.functions.invoke('parse-cv', {
+                body: { text: extractedText },
+            });
+            if (fnError || data?.error || !data?.parsed) {
+                throw new Error('cv parsing service temporarily unavailable');
+            }
+            setParsedCvDraft({
+                skills: Array.isArray(data.parsed.skills) ? data.parsed.skills : [],
+                experience: Array.isArray(data.parsed.experience) ? data.parsed.experience : [],
+                education: Array.isArray(data.parsed.education) ? data.parsed.education : [],
+            });
+        } catch {
+            setCvParseError('cv parsing service temporarily unavailable');
+        } finally {
+            setParsingCv(false);
+        }
+    };
+
+    const handleConfirmCvRefresh = async () => {
+        if (!parsedCvDraft) return;
+        const mergedSkills = [...profile.skills];
+        for (const s of parsedCvDraft.skills) {
+            if (s.trim() && !mergedSkills.some((x) => x.toLowerCase() === s.trim().toLowerCase())) {
+                mergedSkills.push(s.trim());
+            }
+        }
+        const nextExp = parsedCvDraft.experience.length > 0 ? parsedCvDraft.experience : profile.experience;
+        const nextEdu = parsedCvDraft.education.length > 0 ? parsedCvDraft.education : profile.education;
+        const nextMetrics = { ...profile.custom_metrics, education: nextEdu };
+
+        await saveProfileUpdates(
+            'cv',
+            { skills: mergedSkills, experience: nextExp, custom_metrics: nextMetrics },
+            { skills: mergedSkills, experience: nextExp, education: nextEdu, custom_metrics: nextMetrics },
+        );
+        setCvModalOpen(false);
+        setParsedCvDraft(null);
+        setCvFileName('');
+    };
+
+    const { percentage: completionPct, missingFields } = calculateProfileCompletion(profile, role);
+
+    const handleMissingItemClick = (label) => {
+        const lower = label.toLowerCase();
+        if (lower.includes('name') || lower.includes('location') || lower.includes('headline') || lower.includes('bio') || lower.includes('category') || lower.includes('about')) {
+            openAboutEdit();
+        } else if (lower.includes('skill')) {
+            openSkillsEdit();
+        } else if (lower.includes('experience')) {
+            openExperienceEdit();
+        } else if (lower.includes('link') || lower.includes('website')) {
+            openLinksEdit();
+        } else {
+            navigate('/app/settings');
+        }
+    };
+
+    const displayName = profile.full_name || profile.username || 'Member';
+
     return (
-        <div className={`profile-container ${isProject ? 'project-mode' : ''}`}>
-            {/* Banner */}
-            <div className="profile-banner" style={{
-                backgroundImage: `url(${profile.banner_url || profileCover})`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center'
-            }}>
-                <div className="banner-gradient"></div>
-            </div>
+        <div className="hp-profile-page">
+            {/* Header Card */}
+            <section className="hp-profile-header-card">
+                <div className="hp-profile-identity">
+                    <label className="hp-avatar-box" title="Change avatar">
+                        {loading ? (
+                            <Skeleton width="84px" height="84px" circle />
+                        ) : profile.avatar_url ? (
+                            <img src={profile.avatar_url} alt={displayName} />
+                        ) : isProject ? (
+                            <FaBuilding />
+                        ) : (
+                            displayName.charAt(0).toUpperCase()
+                        )}
+                        <span className="hp-avatar-overlay">
+                            {uploadingAvatar ? <FaSpinner className="spin" size={14} /> : <FaCamera size={14} />}
+                        </span>
+                        <input type="file" accept="image/*" onChange={handleAvatarUpload} disabled={uploadingAvatar} hidden />
+                    </label>
 
-            <div className="profile-content">
-                {/* Header */}
-                <div className="profile-header">
-                    <div className="profile-header-top">
-                        <div className="profile-avatar">
+                    <div className="hp-identity-text">
+                        <div className="hp-name-row">
                             {loading ? (
-                                <Skeleton width="100%" height="100%" circle />
-                            ) : profile.avatar_url ? (
-                                <img src={profile.avatar_url} alt="Profile" className="avatar-img" />
-                            ) : (
-                                isProject ? <FaBuilding /> : (profile.username?.charAt(0).toUpperCase() || 'U')
-                            )}
-                        </div>
-                        <div className="header-actions">
-                            {loading ? (
-                                <>
-                                    <Skeleton width="100px" height="36px" borderRadius="99px" />
-                                    <Skeleton width="100px" height="36px" borderRadius="99px" />
-                                </>
-                            ) : isProject ? (
-                                <>
-                                    <Button variant="primary" onClick={() => window.open(profile.website, '_blank')}>Visit Website</Button>
-                                    <Button variant="outline" onClick={handleEdit}><FaPen /> Settings</Button>
-                                </>
+                                <Skeleton width="200px" height="1.75rem" />
                             ) : (
                                 <>
-                                    <Button variant="primary">Hire Me</Button>
-                                    <Button variant="outline" onClick={handleEdit}><FaPen /> Edit Profile</Button>
-                                </>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="header-info">
-                        <div className="name-block">
-                            {loading ? (
-                                <Skeleton width="200px" height="2rem" />
-                            ) : (
-                                <>
-                                    <h1>{profile.username || 'Anonymous'}</h1>
-                                    <span className="verified-badge">
-                                        <img
-                                            src={isProject ? goldcmk : blucmk}
-                                            alt="Verified"
-                                            className="verified-icon"
-                                        />
-                                    </span>
-                                    {profile.username && (
-                                        <button className="share-icon-btn" onClick={handleShare} title="Copy public profile link">
-                                            <FaShareAlt size={12} />
-                                        </button>
-                                    )}
+                                    <h1>{displayName}</h1>
+                                    <img
+                                        src={isProject ? goldcmk : blucmk}
+                                        alt="Verified"
+                                        className="hp-verified-icon"
+                                    />
+                                    <Badge variant="orange">{isProject ? 'Project' : 'Talent'}</Badge>
                                 </>
                             )}
                         </div>
 
-                        <p className="role-line">
-                            {loading ? (
-                                <Skeleton width="150px" height="1rem" />
-                            ) : (
-                                <>
-                                    {profile.role} • {profile.location}
-                                    {!isProject && <span className="role-tag"> • {roleLabel}</span>}
-                                </>
-                            )}
-                        </p>
+                        {loading ? (
+                            <Skeleton width="260px" height="1rem" />
+                        ) : (
+                            <p className="hp-headline">
+                                {profile.primary_skill || (isProject ? 'Web3 Project' : 'Add your headline')}
+                                {profile.username ? ` • @${profile.username}` : ''}
+                            </p>
+                        )}
 
-                        <div className="social-links">
-                            {loading ? (
-                                [1, 2, 3, 4].map(i => <Skeleton key={i} width="30px" height="30px" circle />)
-                            ) : (
-                                <>
-                                    {profile.social_links?.twitter && (
-                                        <a href={formatSocialLink(profile.social_links.twitter, 'twitter')} target="_blank" rel="noreferrer" className="social-link"><FaTwitter /></a>
-                                    )}
-                                    {profile.social_links?.linkedin && (
-                                        <a href={formatSocialLink(profile.social_links.linkedin, 'linkedin')} target="_blank" rel="noreferrer" className="social-link"><FaLinkedin /></a>
-                                    )}
-                                    {profile.social_links?.telegram && (
-                                        <a href={formatSocialLink(profile.social_links.telegram, 'telegram')} target="_blank" rel="noreferrer" className="social-link"><FaTelegram /></a>
-                                    )}
-                                    {profile.social_links?.discord && (
-                                        <a href={formatSocialLink(profile.social_links.discord, 'discord')} target="_blank" rel="noreferrer" className="social-link"><FaDiscord /></a>
-                                    )}
-                                    {!isProject && !profile.social_links?.linkedin && <a href="#" className="social-link"><FaLinkedin /></a>}
-                                    {profile.website && (
-                                        <a href={profile.website} target="_blank" rel="noreferrer" className="website-link">
-                                            <FaLink /> {profile.website.replace(/^https?:\/\//, '')}
-                                        </a>
-                                    )}
-                                </>
-                            )}
-                        </div>
-
-                        <div className="header-stats">
-                            {loading ? (
-                                [1, 2, 3].map(i => (
-                                    <div key={i} className="stat-box">
-                                        <Skeleton width="40px" height="1.5rem" style={{ marginBottom: '4px' }} />
-                                        <Skeleton width="100%" height="0.6rem" />
-                                    </div>
-                                ))
-                            ) : (
-                                <>
-                                    <div className="stat-box">
-                                        <span className="stat-value">{followCounts.followers}</span>
-                                        <span className="stat-label">{isProject ? 'Followers' : 'Connections'}</span>
-                                    </div>
-                                    {stats.map((stat, i) => (
-                                        <div key={i} className="stat-box">
-                                            <span className="stat-value">{stat.value}</span>
-                                            <span className="stat-label">{stat.label}</span>
-                                        </div>
-                                    ))}
-                                </>
-                            )}
+                        <div className="hp-meta-strip">
+                            <span><FaMapMarkerAlt /> {profile.location || 'Add location'}</span>
+                            <span>{followCounts.followers} {isProject ? 'Followers' : 'Connections'}</span>
                         </div>
                     </div>
                 </div>
 
-                {/* Grid Content */}
-                <div className="profile-grid">
-                    {/* Sidebar */}
-                    <div className="grid-sidebar">
-                        <div className="card info-card">
-                            <h3>{isProject ? 'About Project' : 'About'}</h3>
-                            {loading ? (
-                                <>
-                                    <Skeleton width="100%" height="0.8rem" style={{ marginBottom: '0.5rem' }} />
-                                    <Skeleton width="90%" height="0.8rem" style={{ marginBottom: '0.5rem' }} />
-                                    <Skeleton width="80%" height="0.8rem" style={{ marginBottom: '1rem' }} />
-                                    <div className="meta-list" style={{ marginTop: '1rem' }}>
-                                        <Skeleton width="60%" height="0.9rem" />
-                                        <Skeleton width="50%" height="0.9rem" />
-                                    </div>
-                                </>
-                            ) : (
-                                <>
-                                    <p className="bio-text">
-                                        {profile.bio || (isProject ? "Introduce your project to the world." : "Tell your story...")}
-                                    </p>
-
-                                    <div className="meta-list">
-                                        <div className="meta-item">
-                                            <FaMapMarkerAlt />
-                                            <span>{profile.location}</span>
-                                        </div>
-                                        {isProject && (
-                                            <div className="meta-item">
-                                                <FaGlobe />
-                                                <span>Blockchain Services</span>
-                                            </div>
-                                        )}
-                                    </div>
-                                </>
-                            )}
+                <div className="hp-header-right">
+                    <div className="hp-completion-box">
+                        <div className="hp-completion-row">
+                            <span>Profile Completion</span>
+                            <strong>{completionPct}%</strong>
                         </div>
-
-                        <div className="card skills-card">
-                            <h3>{isProject ? 'Services' : 'Skills'}</h3>
-                            <div className="skills-tags">
-                                {loading ? (
-                                    [1, 2, 3, 4, 5].map(i => <Skeleton key={i} width="60px" height="1.5rem" borderRadius="20px" />)
-                                ) : isProject ? (
-                                    // Project Services
-                                    (profile.services ? profile.services.split(',') : ['DeFi', 'NFTs', 'Smart Contracts']).map(s => <span key={s} className="skill-tag">{s.trim()}</span>)
-                                ) : (
-                                    // Talent Skills
-                                    (profile.skills.length > 0 ? profile.skills : ['React', 'Solidity', 'Design']).map((s, i) => <span key={i} className="skill-tag">{typeof s === 'string' ? s.trim() : s}</span>)
-                                )}
-                            </div>
+                        <div className="hp-completion-track">
+                            <div className="hp-completion-fill" style={{ width: `${completionPct}%` }} />
                         </div>
                     </div>
 
-                    {/* Main Content */}
-                    <div className="grid-main">
-                        {!isProject ? (
-                            // TALENT VIEW
-                            <>
-                                {/* Experience Section */}
-                                <div className="card experience-section" style={{ marginBottom: '2rem' }}>
-                                    <h3>Experience</h3>
-                                    {loading ? (
-                                        [1, 2].map(i => (
-                                            <div key={i} style={{ marginBottom: '1.5rem', paddingLeft: '1rem', borderLeft: '2px solid #222' }}>
-                                                <Skeleton width="40%" height="1.1rem" style={{ marginBottom: '0.4rem' }} />
-                                                <Skeleton width="30%" height="0.8rem" style={{ marginBottom: '0.8rem' }} />
-                                                <Skeleton width="100%" height="0.8rem" style={{ marginBottom: '0.3rem' }} />
-                                                <Skeleton width="90%" height="0.8rem" />
-                                            </div>
-                                        ))
-                                    ) : profile.experience && profile.experience.length > 0 ? (
-                                        <div className="experience-list">
-                                            {profile.experience.map((exp, i) => (
-                                                <div key={i} className="experience-item-display" style={{ marginBottom: '1.5rem', borderLeft: '2px solid #333', paddingLeft: '1rem' }}>
-                                                    <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1.1rem' }}>{exp.title}</h4>
-                                                    <div style={{ color: '#ED5000', fontSize: '0.9rem', marginBottom: '0.25rem' }}>{exp.company} • <span style={{ color: '#888' }}>{exp.duration}</span></div>
-                                                    <p style={{ color: '#ccc', fontSize: '0.95rem' }}>{exp.description}</p>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <p style={{ color: '#666', fontStyle: 'italic' }}>No experience added yet.</p>
-                                    )}
-                                </div>
-
-                                {/* Certifications / Take Test */}
-                                <div className="card certification-card">
-                                    <div className="certification-content">
-                                        <h3><FaCheckCircle color="#ED5000" /> Verified Skills</h3>
-                                        <p>Take a skill assessment to earn a badge and boost your credibility.</p>
-                                    </div>
-                                    <Button variant="glow" onClick={() => showToast('Skill Verification Coming Soon!', 'info')}>Take Test</Button>
-                                </div>
-
-                                <div className="content-tabs">
-                                    <button className="tab active">Portfolio</button>
-                                    <button className="tab">Services</button>
-                                </div>
-                                <div className="portfolio-grid">
-                                    {loading ? (
-                                        [1, 2].map(i => (
-                                            <div key={i} className="card" style={{ height: '150px' }}>
-                                                <Skeleton width="100%" height="100%" />
-                                            </div>
-                                        ))
-                                    ) : (
-                                        /* Empty State for Portfolio */
-                                        <div className="empty-portfolio" style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', color: '#666', border: '1px dashed #333', borderRadius: '12px' }}>
-                                            <p>No projects added to portfolio yet.</p>
-                                            <Button size="sm" variant="outline">Add Project</Button>
-                                        </div>
-                                    )}
-                                </div>
-                            </>
-                        ) : (
-                            // PROJECT VIEW
-                            <div className="project-jobs-section">
-                                <div className="section-header">
-                                    <h3>Active Roles</h3>
-                                    {jobs.length > 0 && <span className="count-badge">{jobs.length}</span>}
-                                </div>
-
-                                {jobs.length === 0 ? (
-                                    <div className="empty-jobs">
-                                        <p>No active jobs posted.</p>
-                                        <Button size="sm" onClick={() => navigate('/app/jobs')}>Post a Job</Button>
-                                    </div>
-                                ) : (
-                                    <div className="jobs-list-simple">
-                                        {jobs.map(job => (
-                                            <div key={job.id} className="job-card-row">
-                                                <div className="job-info">
-                                                    <h4>{job.title}</h4>
-                                                    <span className="job-type">{job.type} • {job.location}</span>
-                                                </div>
-                                                <Button size="sm" variant="outline" onClick={() => navigate(`/app/jobs/${job.id}`)}>Apply</Button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                    <div className="hp-header-btns">
+                        {!isProject && (
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => {
+                                    setCvParseError(null);
+                                    setParsedCvDraft(null);
+                                    setCvModalOpen(true);
+                                }}
+                            >
+                                <FaCloudUploadAlt /> Re-upload CV to refresh skills
+                            </Button>
+                        )}
+                        {profile.username && (
+                            <Button variant="secondary" size="sm" onClick={handleShare}>
+                                <FaShareAlt /> Share
+                            </Button>
                         )}
                     </div>
                 </div>
+            </section>
+
+            {/* Main 2-Column Layout */}
+            <div className="hp-profile-grid">
+                {/* Left Column */}
+                <div className="hp-profile-col">
+                    {/* Missing Items Checklist (when < 100%) */}
+                    {!loading && missingFields.length > 0 && (
+                        <Card
+                            title="Complete Your Profile"
+                            subtitle="Finish these items to raise your completion score"
+                            interactive={false}
+                            action={<Badge variant="orange">{missingFields.length} left</Badge>}
+                        >
+                            <ul className="hp-checklist">
+                                {missingFields.map((item) => (
+                                    <li key={item}>
+                                        <button type="button" className="hp-check-item" onClick={() => handleMissingItemClick(item)}>
+                                            <span className="hp-check-circle" />
+                                            <span>Add {item}</span>
+                                            <span className="hp-check-cta">Fix →</span>
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </Card>
+                    )}
+
+                    {/* About Section */}
+                    <Card
+                        title={isProject ? 'About Project' : 'About'}
+                        interactive={false}
+                        action={
+                            editingSection !== 'about' && (
+                                <Button variant="ghost" size="sm" onClick={openAboutEdit}>
+                                    <FaPen size={11} /> Edit
+                                </Button>
+                            )
+                        }
+                    >
+                        {loading ? (
+                            <Skeleton height="72px" />
+                        ) : editingSection === 'about' ? (
+                            <div className="hp-inline-form">
+                                <div className="hp-inline-grid">
+                                    <div className="hp-field">
+                                        <label>{isProject ? 'Project Name' : 'Full Name'}</label>
+                                        <input
+                                            value={draftAbout.full_name}
+                                            onChange={(e) => setDraftAbout({ ...draftAbout, full_name: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="hp-field">
+                                        <label>{isProject ? 'Category' : 'Headline'}</label>
+                                        <input
+                                            value={draftAbout.primary_skill}
+                                            onChange={(e) => setDraftAbout({ ...draftAbout, primary_skill: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
+                                <div className="hp-field">
+                                    <label>Location / Country</label>
+                                    <input
+                                        value={draftAbout.location}
+                                        onChange={(e) => setDraftAbout({ ...draftAbout, location: e.target.value })}
+                                    />
+                                </div>
+                                <div className="hp-field">
+                                    <label>Bio</label>
+                                    <textarea
+                                        rows={3}
+                                        value={draftAbout.bio}
+                                        onChange={(e) => setDraftAbout({ ...draftAbout, bio: e.target.value })}
+                                    />
+                                </div>
+                                <div className="hp-inline-actions">
+                                    <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                    <Button
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={savingSection === 'about'}
+                                        onClick={() =>
+                                            saveProfileUpdates('about', draftAbout, draftAbout, {
+                                                full_name: draftAbout.full_name,
+                                                primary_skill: draftAbout.primary_skill,
+                                                location: draftAbout.location,
+                                                bio: draftAbout.bio,
+                                            })
+                                        }
+                                    >
+                                        {savingSection === 'about' ? 'Saving...' : 'Save'}
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="hp-bio-text">
+                                {profile.bio || 'No bio added yet. Click Edit to introduce yourself.'}
+                            </p>
+                        )}
+                    </Card>
+
+                    {/* Skills / Services Section */}
+                    <Card
+                        title={isProject ? 'Services' : 'Skills'}
+                        interactive={false}
+                        action={
+                            editingSection !== 'skills' && (
+                                <Button variant="ghost" size="sm" onClick={openSkillsEdit}>
+                                    <FaPen size={11} /> Edit
+                                </Button>
+                            )
+                        }
+                    >
+                        {editingSection === 'skills' ? (
+                            isProject ? (
+                                <div className="hp-inline-form">
+                                    <div className="hp-field">
+                                        <label>Services (comma separated)</label>
+                                        <input value={draftServices} onChange={(e) => setDraftServices(e.target.value)} />
+                                    </div>
+                                    <div className="hp-inline-actions">
+                                        <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                        <Button
+                                            variant="primary"
+                                            size="sm"
+                                            onClick={() => saveProfileUpdates('skills', { services: draftServices }, { services: draftServices })}
+                                        >
+                                            Save
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="hp-inline-form">
+                                    <div className="hp-skill-add-row">
+                                        <input
+                                            value={skillInput}
+                                            onChange={(e) => setSkillInput(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' && skillInput.trim()) {
+                                                    e.preventDefault();
+                                                    const clean = skillInput.trim();
+                                                    if (!draftSkills.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+                                                        setDraftSkills([...draftSkills, clean]);
+                                                    }
+                                                    setSkillInput('');
+                                                }
+                                            }}
+                                            placeholder="Add a skill and press Enter"
+                                        />
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => {
+                                                const clean = skillInput.trim();
+                                                if (clean && !draftSkills.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+                                                    setDraftSkills([...draftSkills, clean]);
+                                                }
+                                                setSkillInput('');
+                                            }}
+                                        >
+                                            <FaPlus />
+                                        </Button>
+                                    </div>
+                                    <div className="hp-badges-wrap">
+                                        {draftSkills.map((s) => (
+                                            <Badge key={s} variant="orange">
+                                                {s}
+                                                <button
+                                                    type="button"
+                                                    className="hp-chip-x"
+                                                    onClick={() => setDraftSkills(draftSkills.filter((x) => x !== s))}
+                                                >
+                                                    <FaTimes size={10} />
+                                                </button>
+                                            </Badge>
+                                        ))}
+                                    </div>
+                                    <div className="hp-inline-actions">
+                                        <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                        <Button
+                                            variant="primary"
+                                            size="sm"
+                                            disabled={savingSection === 'skills'}
+                                            onClick={() => saveProfileUpdates('skills', { skills: draftSkills }, { skills: draftSkills })}
+                                        >
+                                            {savingSection === 'skills' ? 'Saving...' : 'Save'}
+                                        </Button>
+                                    </div>
+                                </div>
+                            )
+                        ) : isProject ? (
+                            <div className="hp-badges-wrap">
+                                {(profile.services ? profile.services.split(',').map((s) => s.trim()).filter(Boolean) : []).length > 0 ? (
+                                    profile.services.split(',').map((s, i) => <Badge key={i} variant="orange">{s.trim()}</Badge>)
+                                ) : (
+                                    <p className="hp-muted">No services listed yet.</p>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="hp-badges-wrap">
+                                {profile.skills.length > 0 ? (
+                                    profile.skills.map((s, i) => <Badge key={i} variant="orange">{s}</Badge>)
+                                ) : (
+                                    <p className="hp-muted">No skills added yet. Click Edit or re-upload your CV.</p>
+                                )}
+                            </div>
+                        )}
+                    </Card>
+
+                    {/* Links / Portfolio Section */}
+                    <Card
+                        title="Links & Portfolio"
+                        interactive={false}
+                        action={
+                            editingSection !== 'links' && (
+                                <Button variant="ghost" size="sm" onClick={openLinksEdit}>
+                                    <FaPen size={11} /> Edit
+                                </Button>
+                            )
+                        }
+                    >
+                        {editingSection === 'links' ? (
+                            <div className="hp-inline-form">
+                                <div className="hp-field">
+                                    <label>Website / Portfolio</label>
+                                    <input
+                                        value={draftLinks.website}
+                                        onChange={(e) => setDraftLinks({ ...draftLinks, website: e.target.value })}
+                                        placeholder="https://..."
+                                    />
+                                </div>
+                                <div className="hp-inline-grid">
+                                    <div className="hp-field">
+                                        <label>Twitter / X</label>
+                                        <input
+                                            value={draftLinks.twitter}
+                                            onChange={(e) => setDraftLinks({ ...draftLinks, twitter: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="hp-field">
+                                        <label>LinkedIn</label>
+                                        <input
+                                            value={draftLinks.linkedin}
+                                            onChange={(e) => setDraftLinks({ ...draftLinks, linkedin: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="hp-field">
+                                        <label>Telegram</label>
+                                        <input
+                                            value={draftLinks.telegram}
+                                            onChange={(e) => setDraftLinks({ ...draftLinks, telegram: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="hp-field">
+                                        <label>Discord</label>
+                                        <input
+                                            value={draftLinks.discord}
+                                            onChange={(e) => setDraftLinks({ ...draftLinks, discord: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
+                                <div className="hp-inline-actions">
+                                    <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                    <Button
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={savingSection === 'links'}
+                                        onClick={() => {
+                                            const nextSocials = {
+                                                twitter: draftLinks.twitter,
+                                                linkedin: draftLinks.linkedin,
+                                                telegram: draftLinks.telegram,
+                                                discord: draftLinks.discord,
+                                            };
+                                            saveProfileUpdates(
+                                                'links',
+                                                { website: draftLinks.website, social_links: nextSocials },
+                                                { website: draftLinks.website, social_links: nextSocials },
+                                                { website: draftLinks.website },
+                                            );
+                                        }}
+                                    >
+                                        {savingSection === 'links' ? 'Saving...' : 'Save'}
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="hp-links-list">
+                                {profile.website && (
+                                    <a href={profile.website.startsWith('http') ? profile.website : `https://${profile.website}`} target="_blank" rel="noreferrer" className="hp-link-item">
+                                        <FaGlobe /> {profile.website}
+                                    </a>
+                                )}
+                                {profile.social_links?.twitter && (
+                                    <a href={formatSocialLink(profile.social_links.twitter, 'twitter')} target="_blank" rel="noreferrer" className="hp-link-item">
+                                        <FaTwitter /> {profile.social_links.twitter}
+                                    </a>
+                                )}
+                                {profile.social_links?.linkedin && (
+                                    <a href={formatSocialLink(profile.social_links.linkedin, 'linkedin')} target="_blank" rel="noreferrer" className="hp-link-item">
+                                        <FaLinkedin /> LinkedIn
+                                    </a>
+                                )}
+                                {profile.social_links?.telegram && (
+                                    <a href={formatSocialLink(profile.social_links.telegram, 'telegram')} target="_blank" rel="noreferrer" className="hp-link-item">
+                                        <FaTelegram /> {profile.social_links.telegram}
+                                    </a>
+                                )}
+                                {profile.social_links?.discord && (
+                                    <a href={formatSocialLink(profile.social_links.discord, 'discord')} target="_blank" rel="noreferrer" className="hp-link-item">
+                                        <FaDiscord /> Discord
+                                    </a>
+                                )}
+                                {!profile.website &&
+                                    !profile.social_links?.twitter &&
+                                    !profile.social_links?.linkedin &&
+                                    !profile.social_links?.telegram &&
+                                    !profile.social_links?.discord && (
+                                        <p className="hp-muted">No links added yet.</p>
+                                    )}
+                            </div>
+                        )}
+                    </Card>
+                </div>
+
+                {/* Right Column */}
+                <div className="hp-profile-col">
+                    {!isProject ? (
+                        <>
+                            {/* Experience Section */}
+                            <Card
+                                title="Experience"
+                                interactive={false}
+                                action={
+                                    editingSection !== 'experience' && (
+                                        <Button variant="ghost" size="sm" onClick={openExperienceEdit}>
+                                            <FaPen size={11} /> Edit
+                                        </Button>
+                                    )
+                                }
+                            >
+                                {editingSection === 'experience' ? (
+                                    <div className="hp-inline-form">
+                                        {draftExperience.map((exp, idx) => (
+                                            <div key={idx} className="hp-sub-card">
+                                                <div className="hp-inline-grid">
+                                                    <div className="hp-field">
+                                                        <label>Title</label>
+                                                        <input
+                                                            value={exp.title || ''}
+                                                            onChange={(e) => {
+                                                                const next = [...draftExperience];
+                                                                next[idx] = { ...next[idx], title: e.target.value };
+                                                                setDraftExperience(next);
+                                                            }}
+                                                        />
+                                                    </div>
+                                                    <div className="hp-field">
+                                                        <label>Company</label>
+                                                        <input
+                                                            value={exp.company || ''}
+                                                            onChange={(e) => {
+                                                                const next = [...draftExperience];
+                                                                next[idx] = { ...next[idx], company: e.target.value };
+                                                                setDraftExperience(next);
+                                                            }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="hp-field">
+                                                    <label>Duration</label>
+                                                    <input
+                                                        value={exp.duration || ''}
+                                                        onChange={(e) => {
+                                                            const next = [...draftExperience];
+                                                            next[idx] = { ...next[idx], duration: e.target.value };
+                                                            setDraftExperience(next);
+                                                        }}
+                                                    />
+                                                </div>
+                                                <div className="hp-field">
+                                                    <label>Description</label>
+                                                    <textarea
+                                                        rows={2}
+                                                        value={exp.description || ''}
+                                                        onChange={(e) => {
+                                                            const next = [...draftExperience];
+                                                            next[idx] = { ...next[idx], description: e.target.value };
+                                                            setDraftExperience(next);
+                                                        }}
+                                                    />
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className="hp-remove-link"
+                                                    onClick={() => setDraftExperience(draftExperience.filter((_, i) => i !== idx))}
+                                                >
+                                                    <FaTrash size={11} /> Remove
+                                                </button>
+                                            </div>
+                                        ))}
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setDraftExperience([...draftExperience, { title: '', company: '', duration: '', description: '' }])}
+                                        >
+                                            <FaPlus /> Add Role
+                                        </Button>
+                                        <div className="hp-inline-actions">
+                                            <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                            <Button
+                                                variant="primary"
+                                                size="sm"
+                                                disabled={savingSection === 'experience'}
+                                                onClick={() => saveProfileUpdates('experience', { experience: draftExperience }, { experience: draftExperience })}
+                                            >
+                                                {savingSection === 'experience' ? 'Saving...' : 'Save'}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ) : profile.experience.length > 0 ? (
+                                    <div className="hp-timeline-cards">
+                                        {profile.experience.map((exp, i) => (
+                                            <div key={i} className="hp-exp-row">
+                                                <div className="hp-exp-icon"><FaBriefcase /></div>
+                                                <div>
+                                                    <h4>{exp.title}</h4>
+                                                    <span className="hp-exp-meta">{exp.company} {exp.duration ? `• ${exp.duration}` : ''}</span>
+                                                    {exp.description && <p>{exp.description}</p>}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="hp-muted">No experience added yet.</p>
+                                )}
+                            </Card>
+
+                            {/* Education Section */}
+                            <Card
+                                title="Education"
+                                interactive={false}
+                                action={
+                                    editingSection !== 'education' && (
+                                        <Button variant="ghost" size="sm" onClick={openEducationEdit}>
+                                            <FaPen size={11} /> Edit
+                                        </Button>
+                                    )
+                                }
+                            >
+                                {editingSection === 'education' ? (
+                                    <div className="hp-inline-form">
+                                        {draftEducation.map((edu, idx) => (
+                                            <div key={idx} className="hp-sub-card">
+                                                <div className="hp-inline-grid">
+                                                    <div className="hp-field">
+                                                        <label>School / University</label>
+                                                        <input
+                                                            value={edu.school || ''}
+                                                            onChange={(e) => {
+                                                                const next = [...draftEducation];
+                                                                next[idx] = { ...next[idx], school: e.target.value };
+                                                                setDraftEducation(next);
+                                                            }}
+                                                        />
+                                                    </div>
+                                                    <div className="hp-field">
+                                                        <label>Degree / Field</label>
+                                                        <input
+                                                            value={edu.degree || ''}
+                                                            onChange={(e) => {
+                                                                const next = [...draftEducation];
+                                                                next[idx] = { ...next[idx], degree: e.target.value };
+                                                                setDraftEducation(next);
+                                                            }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="hp-field">
+                                                    <label>Dates</label>
+                                                    <input
+                                                        value={edu.dates || ''}
+                                                        onChange={(e) => {
+                                                            const next = [...draftEducation];
+                                                            next[idx] = { ...next[idx], dates: e.target.value };
+                                                            setDraftEducation(next);
+                                                        }}
+                                                    />
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className="hp-remove-link"
+                                                    onClick={() => setDraftEducation(draftEducation.filter((_, i) => i !== idx))}
+                                                >
+                                                    <FaTrash size={11} /> Remove
+                                                </button>
+                                            </div>
+                                        ))}
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setDraftEducation([...draftEducation, { school: '', degree: '', dates: '' }])}
+                                        >
+                                            <FaPlus /> Add Education
+                                        </Button>
+                                        <div className="hp-inline-actions">
+                                            <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                            <Button
+                                                variant="primary"
+                                                size="sm"
+                                                disabled={savingSection === 'education'}
+                                                onClick={() => {
+                                                    const nextMetrics = { ...profile.custom_metrics, education: draftEducation };
+                                                    saveProfileUpdates('education', { custom_metrics: nextMetrics }, { education: draftEducation, custom_metrics: nextMetrics });
+                                                }}
+                                            >
+                                                {savingSection === 'education' ? 'Saving...' : 'Save'}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ) : profile.education.length > 0 ? (
+                                    <div className="hp-timeline-cards">
+                                        {profile.education.map((edu, i) => (
+                                            <div key={i} className="hp-exp-row">
+                                                <div className="hp-exp-icon"><FaGraduationCap /></div>
+                                                <div>
+                                                    <h4>{edu.degree || 'Degree'}</h4>
+                                                    <span className="hp-exp-meta">{edu.school} {edu.dates ? `• ${edu.dates}` : ''}</span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="hp-muted">No education added yet.</p>
+                                )}
+                            </Card>
+                        </>
+                    ) : (
+                        <Card
+                            title="Active Roles"
+                            interactive={false}
+                            action={<Button variant="primary" size="sm" onClick={() => navigate('/app/jobs')}><FaPlus /> Post Job</Button>}
+                        >
+                            {jobs.length === 0 ? (
+                                <p className="hp-muted">No open roles posted yet.</p>
+                            ) : (
+                                <div className="hp-timeline-cards">
+                                    {jobs.map((job) => (
+                                        <div key={job.id} className="hp-exp-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <div>
+                                                <h4>{job.title}</h4>
+                                                <span className="hp-exp-meta">{job.type} • {job.location}</span>
+                                            </div>
+                                            <Button size="sm" variant="outline" onClick={() => navigate(`/app/jobs/${job.id}`)}>View</Button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </Card>
+                    )}
+                </div>
             </div>
 
+            {/* Re-upload CV Modal with Editable Review Step */}
+            {cvModalOpen && (
+                <div className="hp-modal-overlay" onClick={() => setCvModalOpen(false)}>
+                    <div className="hp-modal-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="hp-modal-head">
+                            <div>
+                                <h2>Re-upload CV to refresh skills</h2>
+                                <p className="hp-modal-sub">Upload a PDF or DOCX (max 50 MB) and review before saving.</p>
+                            </div>
+                            <button type="button" className="hp-close-icon" onClick={() => setCvModalOpen(false)}>
+                                <FaTimes />
+                            </button>
+                        </div>
+
+                        <div className="hp-modal-body">
+                            <label className={`hp-cv-dropzone ${parsingCv ? 'is-loading' : ''}`}>
+                                {parsingCv ? <FaSpinner className="spin" size={24} /> : <FaCloudUploadAlt size={26} />}
+                                <strong>{parsingCv ? `Reading ${cvFileName}...` : cvFileName ? `Selected: ${cvFileName}` : 'Click to choose PDF or DOCX'}</strong>
+                                <span>Max 50 MB</span>
+                                <input
+                                    type="file"
+                                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    onChange={handleCvFileChange}
+                                    disabled={parsingCv}
+                                    hidden
+                                />
+                            </label>
+
+                            <p className="hp-cv-consent">
+                                <FaFileAlt size={12} /> We use your CV to fill your profile. Nothing is saved until you confirm below.
+                            </p>
+
+                            {cvParseError && (
+                                <div className="hp-cv-error">
+                                    <strong>Could not parse cv automatically</strong>
+                                    <p>{cvParseError}</p>
+                                </div>
+                            )}
+
+                            {parsedCvDraft && (
+                                <div className="hp-cv-review">
+                                    <h4>Review Parsed Skills ({parsedCvDraft.skills.length})</h4>
+                                    <div className="hp-skill-add-row">
+                                        <input
+                                            value={cvDraftSkillInput}
+                                            onChange={(e) => setCvDraftSkillInput(e.target.value)}
+                                            placeholder="Add a skill..."
+                                        />
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => {
+                                                const clean = cvDraftSkillInput.trim();
+                                                if (clean && !parsedCvDraft.skills.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+                                                    setParsedCvDraft({ ...parsedCvDraft, skills: [...parsedCvDraft.skills, clean] });
+                                                }
+                                                setCvDraftSkillInput('');
+                                            }}
+                                        >
+                                            <FaPlus />
+                                        </Button>
+                                    </div>
+                                    <div className="hp-badges-wrap">
+                                        {parsedCvDraft.skills.map((s) => (
+                                            <Badge key={s} variant="orange">
+                                                {s}
+                                                <button
+                                                    type="button"
+                                                    className="hp-chip-x"
+                                                    onClick={() =>
+                                                        setParsedCvDraft({
+                                                            ...parsedCvDraft,
+                                                            skills: parsedCvDraft.skills.filter((x) => x !== s),
+                                                        })
+                                                    }
+                                                >
+                                                    <FaTimes size={10} />
+                                                </button>
+                                            </Badge>
+                                        ))}
+                                    </div>
+
+                                    {parsedCvDraft.experience.length > 0 && (
+                                        <p className="hp-muted">
+                                            Also detected {parsedCvDraft.experience.length} experience item(s) and {parsedCvDraft.education.length} education entry(ies).
+                                        </p>
+                                    )}
+
+                                    <div className="hp-inline-actions">
+                                        <Button variant="ghost" size="sm" onClick={() => setParsedCvDraft(null)}>Discard</Button>
+                                        <Button
+                                            variant="primary"
+                                            size="sm"
+                                            disabled={savingSection === 'cv'}
+                                            onClick={handleConfirmCvRefresh}
+                                        >
+                                            {savingSection === 'cv' ? 'Saving...' : 'Confirm & Refresh Profile'}
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <style>{`
-                .profile-container {
-                    --accent: var(--primary-orange);
-                    padding-bottom: 4rem;
+                .hp-profile-page {
+                    max-width: 1200px;
+                    margin: 0 auto;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-6);
                 }
 
-                /* Banner & Header */
-                .profile-banner {
-                    height: 200px;
-                    background: #111;
+                /* Header Card */
+                .hp-profile-header-card {
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-6);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-6);
+                    flex-wrap: wrap;
+                    box-shadow: var(--shadow-sm);
+                }
+                .hp-profile-identity {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-5);
+                    flex-wrap: wrap;
+                }
+                .hp-avatar-box {
                     position: relative;
-                }
-                .banner-gradient {
-                    width: 100%; height: 100%;
-                    background: linear-gradient(to bottom, transparent 50%, #0a0a0a);
-                }
-                .cover-edit-btn {
-                    position: absolute; top: 20px; right: 20px;
-                    background: rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.2);
-                    color: white; padding: 6px 14px; border-radius: 6px; cursor: pointer;
-                    display: flex; gap: 8px; align-items: center;
-                }
-
-                /* Header Layout */
-                .profile-content { max-width: 1100px; margin: 0 auto; padding: 0 1.5rem; position: relative; }
-                
-                .profile-header {
-                    margin-bottom: 2rem;
-                }
-
-                .profile-header-top {
+                    width: 84px;
+                    height: 84px;
+                    border-radius: var(--radius-full);
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    font-size: 2rem;
+                    font-weight: 800;
                     display: flex;
-                    justify-content: space-between;
-                    align-items: flex-end;
-                    margin-bottom: 1rem;
-                }
-
-                .profile-avatar {
-                    width: 140px; height: 140px;
-                    background: #000; border: 4px solid #000;
-                    border-radius: 50%;
-                    display: flex; align-items: center; justify-content: center;
-                    font-size: 3rem; color: var(--accent);
+                    align-items: center;
+                    justify-content: center;
                     overflow: hidden;
-                    box-shadow: 0 0 0 1px #333; /* Subtle outer ring like X */
-                    background-color: #000;
-                    z-index: 2;
-                    margin-top: -70px; /* Overlap halfway */
-                }
-                .project-mode .profile-avatar { border-radius: 20%; }
-                .avatar-img { width: 100%; height: 100%; object-fit: cover; }
-
-                .header-actions { 
-                    display: flex; 
-                    gap: 12px; 
-                    margin-bottom: 20px; 
-                }
-                .header-actions button {
-                    border-radius: 999px !important; /* Force pill shape */
-                    font-weight: 700;
-                    padding: 8px 20px;
-                    font-size: 0.95rem;
-                    height: 40px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                }
-                /* Targeting variants if they use classes */
-                .header-actions .primary, .header-actions button[class*="primary"] {
-                    background: var(--accent) !important;
-                    color: #000 !important;
-                    border: none !important;
-                }
-                .header-actions .outline, .header-actions button[class*="outline"] {
-                    background: transparent !important;
-                    border: 1px solid #333 !important;
-                    color: #fff !important;
-                }
-                .header-actions button:hover {
-                    opacity: 0.9;
-                    transform: scale(1.02);
-                }
-
-                .header-info { display: flex; flex-direction: column; gap: 0.5rem; }
-                
-                .name-block { display: flex; align-items: center; gap: 4px; }
-                .name-block h1 { margin: 0; font-size: 1.8rem; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
-                
-                .verified-badge { display: flex; align-items: center; margin-bottom: -2px; }
-                .verified-icon { width: 1.1em; height: 1.1em; object-fit: contain; margin-bottom: -2px; }
-                .profile-container:not(.project-mode) .verified-badge { background: none; border: none; }
-
-                .share-icon-btn {
-                    background: rgba(255, 255, 255, 0.05);
-                    color: #888;
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 50%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
                     cursor: pointer;
-                    transition: all 0.2s;
-                    border: 1px solid #222;
-                    padding: 0;
-                    margin-left: 8px;
+                    border: 2px solid var(--color-border-strong);
+                    flex-shrink: 0;
                 }
-                .share-icon-btn:hover {
-                    background: rgba(237, 80, 0, 0.1);
-                    color: var(--accent);
-                    border-color: var(--accent);
+                .hp-avatar-box img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                }
+                .hp-avatar-overlay {
+                    position: absolute;
+                    inset: 0;
+                    background: rgba(0, 0, 0, 0.55);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    opacity: 0;
+                    transition: opacity 0.2s ease;
+                }
+                .hp-avatar-box:hover .hp-avatar-overlay { opacity: 1; }
+
+                .hp-identity-text {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                }
+                .hp-name-row {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
+                }
+                .hp-name-row h1 {
+                    margin: 0;
+                    font-size: var(--text-2xl);
+                    color: var(--color-text);
+                }
+                .hp-verified-icon { width: 18px; height: 18px; }
+                .hp-headline {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-meta-strip {
+                    display: flex;
+                    gap: var(--space-4);
+                    font-size: var(--text-xs);
+                    color: var(--color-text-subtle);
+                    flex-wrap: wrap;
+                }
+                .hp-meta-strip span {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
                 }
 
-                .role-line { color: #888; font-size: 0.9rem; margin: 0; font-weight: 500; }
-                
-                .social-links { display: flex; flex-wrap: wrap; gap: 1.2rem; font-size: 1rem; color: #666; margin: 0.5rem 0; }
-                .social-link { display: flex; align-items: center; gap: 6px; text-decoration: none; color: #666; transition: color 0.2s; }
-                .social-link:hover { color: #fff; }
-                .website-link { text-decoration: none; display: flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 500; }
-
-                .header-stats { display: flex; gap: 1.5rem; margin-top: 0.5rem; }
-                .stat-box { display: flex; align-items: center; gap: 6px; }
-                .stat-value { font-size: 1rem; font-weight: 700; color: #fff; }
-                .stat-label { font-size: 0.9rem; color: #666; }
-
-                /* Grid Layout: About/Skills Left, Experience/Projects Right */
-                .profile-grid { display: grid; grid-template-columns: 340px 1fr; gap: 2rem; margin-top: 2rem; }
-                .grid-sidebar { display: flex; flex-direction: column; gap: 1.5rem; }
-                .grid-main { display: flex; flex-direction: column; gap: 1.5rem; }
-
-                .card { background: #0a0a0a; border: 1px solid #1a1a1a; border-radius: 12px; padding: 1.5rem; transition: border-color 0.2s; }
-                .card:hover { border-color: #222; }
-                .card h3 { margin-top: 0; font-size: 1.1rem; border-bottom: 1px solid #1a1a1a; padding-bottom: 10px; margin-bottom: 1rem; color: #fff; }
-                
-                .bio-text { color: #ccc; line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap; }
-                
-                .meta-list { display: flex; flex-direction: column; gap: 8px; margin-top: 1rem; }
-                .meta-item { display: flex; align-items: center; gap: 10px; color: #888; font-size: 0.9rem; }
-                
-                .skills-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-                .skill-tag { 
-                    background: rgba(255,255,255,0.03); 
-                    padding: 4px 10px; 
-                    border-radius: 99px; 
-                    font-size: 0.8rem; 
-                    border: 1px solid #1a1a1a;
-                    color: #aaa;
-                    font-weight: 500;
+                .hp-header-right {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: flex-end;
+                    gap: var(--space-3);
+                    min-width: 240px;
                 }
-
-                /* Certification & Empty Portfolio Refinements */
-                .certification-card {
+                .hp-completion-box {
+                    width: 100%;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                }
+                .hp-completion-row {
                     display: flex;
                     justify-content: space-between;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
+                .hp-completion-row strong {
+                    color: var(--color-primary);
+                    font-size: var(--text-sm);
+                }
+                .hp-completion-track {
+                    height: 6px;
+                    background: var(--color-surface-elevated);
+                    border-radius: var(--radius-full);
+                    overflow: hidden;
+                }
+                .hp-completion-fill {
+                    height: 100%;
+                    background: var(--color-primary);
+                    transition: width 0.3s ease;
+                }
+                .hp-header-btns {
+                    display: flex;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
+                }
+
+                /* 2-Column Profile Grid */
+                .hp-profile-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-5);
+                    align-items: start;
+                }
+                .hp-profile-col {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-5);
+                }
+
+                /* Checklist */
+                .hp-checklist {
+                    list-style: none;
+                    margin: 0;
+                    padding: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                }
+                .hp-check-item {
+                    width: 100%;
+                    display: flex;
                     align-items: center;
-                    gap: 1.5rem;
-                    background: linear-gradient(135deg, #0a0a0a 0%, #050505 100%);
+                    gap: var(--space-3);
+                    padding: var(--space-2) var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    text-align: left;
+                    transition: border-color 0.15s ease;
                 }
-                .certification-card h3 { border: none; padding: 0; margin-bottom: 0.5rem; }
-                .certification-card p { font-size: 0.85rem; color: #888; margin: 0; }
-                .certification-card button { border-radius: 99px !important; white-space: nowrap; }
+                .hp-check-item:hover { border-color: var(--color-primary); }
+                .hp-check-circle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: var(--radius-full);
+                    border: 2px solid var(--color-primary);
+                    flex-shrink: 0;
+                }
+                .hp-check-cta {
+                    margin-left: auto;
+                    font-size: var(--text-xs);
+                    color: var(--color-primary);
+                    font-weight: 600;
+                }
 
-                .empty-portfolio {
-                    text-align: center; 
-                    padding: 2rem; 
-                    color: #666; 
-                    border: 1px dashed #1a1a1a; 
-                    border-radius: 12px;
-                    background: rgba(255,255,255,0.01);
+                /* Inline Forms */
+                .hp-inline-form {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
                 }
-                .empty-portfolio p { font-size: 0.9rem; margin-bottom: 1rem; }
-                .empty-portfolio button { border-radius: 99px !important; }
+                .hp-inline-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-3);
+                }
+                .hp-field {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-1);
+                }
+                .hp-field label {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                    font-weight: 600;
+                }
+                .hp-field input,
+                .hp-field textarea,
+                .hp-skill-add-row input {
+                    width: 100%;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-2) var(--space-3);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    font-family: inherit;
+                }
+                .hp-field input:focus,
+                .hp-field textarea:focus,
+                .hp-skill-add-row input:focus {
+                    border-color: var(--color-primary);
+                }
+                .hp-inline-actions {
+                    display: flex;
+                    justify-content: flex-end;
+                    gap: var(--space-2);
+                }
+                .hp-skill-add-row {
+                    display: flex;
+                    gap: var(--space-2);
+                }
+                .hp-badges-wrap {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+                .hp-chip-x {
+                    color: var(--color-primary);
+                    display: inline-flex;
+                    margin-left: 2px;
+                }
 
-                /* Project Jobs List */
-                .project-jobs-section { background: #111; border: 1px solid #222; border-radius: 12px; padding: 1.5rem; }
-                .section-header { display: flex; align-items: center; gap: 10px; margin-bottom: 1.5rem; }
-                .count-badge { background: #333; color: #fff; padding: 2px 8px; border-radius: 10px; font-size: 0.8rem; }
-                
-                .jobs-list-simple { display: flex; flex-direction: column; gap: 1rem; }
-                .job-card-row {
-                    display: flex; justify-content: space-between; align-items: center;
-                    background: #161616; padding: 1rem; border-radius: 8px; border: 1px solid #222;
+                .hp-bio-text {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                    line-height: 1.6;
+                    white-space: pre-wrap;
                 }
-                .job-info h4 { margin: 0 0 5px 0; color: #fff; }
-                .job-type { color: #666; font-size: 0.85rem; }
-                
-                .empty-jobs { text-align: center; padding: 2rem; color: #666; }
+                .hp-muted {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-subtle);
+                }
+
+                .hp-sub-card {
+                    padding: var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-remove-link {
+                    align-self: flex-end;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    color: var(--color-danger);
+                    font-size: var(--text-xs);
+                }
+
+                .hp-timeline-cards {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-exp-row {
+                    display: flex;
+                    gap: var(--space-3);
+                    padding: var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                }
+                .hp-exp-icon {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: var(--radius);
+                    background: var(--color-primary-soft);
+                    border: 1px solid var(--color-primary-border);
+                    color: var(--color-primary);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                }
+                .hp-exp-row h4 { margin: 0 0 2px; font-size: var(--text-sm); color: var(--color-text); }
+                .hp-exp-meta { font-size: var(--text-xs); color: var(--color-primary); font-weight: 600; }
+                .hp-exp-row p { margin: var(--space-1) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
+
+                .hp-links-list {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+                .hp-link-item {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    padding: var(--space-2) var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                    color: var(--color-text);
+                    font-size: var(--text-xs);
+                    font-weight: 600;
+                    transition: border-color 0.15s ease;
+                }
+                .hp-link-item:hover { border-color: var(--color-primary); color: var(--color-primary); }
+
+                /* CV Modal */
+                .hp-modal-overlay {
+                    position: fixed;
+                    inset: 0;
+                    background: rgba(0, 0, 0, 0.78);
+                    backdrop-filter: blur(6px);
+                    z-index: 120;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    padding: var(--space-4);
+                }
+                .hp-modal-card {
+                    width: 100%;
+                    max-width: 560px;
+                    max-height: 90vh;
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius);
+                    overflow: hidden;
+                    display: flex;
+                    flex-direction: column;
+                }
+                .hp-modal-head {
+                    padding: var(--space-5);
+                    border-bottom: 1px solid var(--color-border);
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                }
+                .hp-modal-head h2 { margin: 0; font-size: var(--text-lg); }
+                .hp-modal-sub { margin: 4px 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+                .hp-close-icon {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                }
+                .hp-modal-body {
+                    padding: var(--space-5);
+                    overflow-y: auto;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-cv-dropzone {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 6px;
+                    padding: var(--space-6);
+                    border-radius: var(--radius);
+                    border: 1.5px dashed var(--color-primary-border);
+                    background: var(--color-primary-soft);
+                    color: var(--color-text);
+                    cursor: pointer;
+                    text-align: center;
+                }
+                .hp-cv-dropzone span { font-size: var(--text-xs); color: var(--color-text-muted); }
+                .hp-cv-consent {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                    margin: 0;
+                }
+                .hp-cv-error {
+                    padding: var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-warning);
+                    background: var(--color-warning-soft);
+                    color: var(--color-warning);
+                    font-size: var(--text-xs);
+                }
+                .hp-cv-error p { margin: 4px 0 0; color: var(--color-text); }
+                .hp-cv-review {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                    padding-top: var(--space-3);
+                    border-top: 1px solid var(--color-border);
+                }
+                .hp-cv-review h4 { margin: 0; font-size: var(--text-sm); }
 
                 @media (max-width: 900px) {
-                    .profile-grid { 
-                        grid-template-columns: 35% 1fr; /* Two columns on mobile */
-                        gap: 1rem; 
-                        margin-top: 1.25rem; 
-                    }
-                    .profile-avatar { 
-                        width: 100px; height: 100px; font-size: 2.2rem; 
-                        margin-top: -50px; /* Overlap halfway */
-                        border-width: 3px; 
-                    }
-                    .profile-header-top { margin-top: 0; } /* Clear negative margin so buttons stay below */
-                    
-                    .role-line { font-size: 0.8rem !important; opacity: 0.8; }
-                    
-                    /* Small, professional action buttons */
-                    .header-actions { margin-bottom: 0px; gap: 6px; }
-                    .header-actions button { 
-                        padding: 2px 12px !important; 
-                        font-size: 0.75rem !important; 
-                        height: 30px !important; 
-                        min-width: 75px;
-                    }
-                    
-                    .card { padding: 1rem; }
-                    .card h3 { font-size: 0.85rem; margin-bottom: 0.5rem; }
-                    .bio-text { font-size: 0.8rem; }
-                    .skill-tag { font-size: 0.72rem; padding: 3px 8px; }
-                    .name-block h1 { font-size: 1.3rem; }
-                    .header-stats { gap: 1rem; margin-top: 0.25rem; }
-                    .stat-value { font-size: 0.85rem; }
-                    .stat-label { font-size: 0.7rem; }
-                    .meta-item { font-size: 0.75rem; }
-                    
-                    /* Secondary Buttons Professional Sizing */
-                    .certification-card { flex-direction: column; align-items: flex-start; gap: 1rem; }
-                    .certification-card button { width: 100%; height: 34px !important; font-size: 0.8rem !important; }
-                    .empty-portfolio { padding: 1.5rem; }
-                    .empty-portfolio button { height: 32px !important; font-size: 0.8rem !important; padding: 0 15px !important; }
-
-                    /* Refined mobile list font sizes */
-                    .experience-item-display h4 { font-size: 0.9rem !important; }
-                    .experience-item-display div { font-size: 0.75rem !important; }
-                    .experience-item-display p { font-size: 0.8rem !important; }
-
-                    /* Project Jobs List Mobile Refinements */
-                    .project-jobs-section { padding: 1rem; }
-                    .job-card-row { padding: 0.75rem; gap: 0.75rem; }
-                    .job-info h4 { font-size: 0.9rem !important; }
-                    .job-type { font-size: 0.75rem !important; }
-                    .project-jobs-section .section-header h3 { font-size: 0.9rem; }
+                    .hp-profile-grid { grid-template-columns: 1fr; }
+                    .hp-header-right { align-items: flex-start; width: 100%; }
                 }
-
-                @media (max-width: 480px) {
-                    .profile-banner { height: 120px; }
-                    .profile-grid { 
-                         display: flex;
-                         flex-direction: column;
-                         gap: 1.25rem;
-                    }
-                    .profile-avatar { 
-                        width: 75px; height: 75px; 
-                        margin-top: -37.5px; /* Overlap halfway */
-                        font-size: 1.6rem; 
-                    }
-                    .profile-header-top { margin-top: 0; }
-                    .profile-content { padding: 0 0.75rem; } /* Reduced padding for 360px */
-                    .header-actions button { 
-                        padding: 2px 6px !important; 
-                        font-size: 0.7rem !important; 
-                        height: 26px !important; 
-                        min-width: 60px;
-                    }
-                    .name-block h1 { font-size: 1.1rem; }
-                    .verified-icon { width: 13px; height: 13px; }
-                    .role-line { font-size: 0.75rem !important; }
-                    .header-stats { gap: 0.8rem; }
-                    .stat-box { gap: 4px; }
-                    .stat-value { font-size: 0.8rem; }
-                    .stat-label { font-size: 0.65rem; }
-
-                    /* Services Tags Mobile fix */
-                    .skills-tags { gap: 8px; justify-content: center; }
-                    .skill-tag { font-size: 0.8rem; padding: 5px 12px; }
-
-                    /* Narrow screen Project Roles scaling */
-                    .job-card-row { padding: 0.8rem; flex-direction: column; align-items: flex-start; gap: 10px; }
-                    .job-card-row button { width: 100%; height: 32px !important; }
-                    .job-info h4 { font-size: 0.9rem !important; }
-                    .job-type { font-size: 0.75rem !important; }
-                    .project-jobs-section .section-header h3 { font-size: 0.95rem; }
-                    .count-badge { font-size: 0.75rem; padding: 1px 6px; }
+                @media (max-width: 640px) {
+                    .hp-inline-grid { grid-template-columns: 1fr; }
                 }
             `}</style>
         </div>

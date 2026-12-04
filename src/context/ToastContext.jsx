@@ -42,9 +42,9 @@ export const ToastProvider = ({ children }) => {
                 {toasts.map(toast => (
                     <div key={toast.id} className={`toast ${toast.type}`}>
                         <div className="toast-icon">
-                            {toast.type === 'success' && <FaCheckCircle style={{ color: '#4cd137' }} />}
-                            {toast.type === 'error' && <FaExclamationCircle style={{ color: '#e74c3c' }} />}
-                            {toast.type === 'info' && <FaInfoCircle style={{ color: '#ED5000' }} />}
+                            {toast.type === 'success' && <FaCheckCircle style={{ color: 'var(--color-success)' }} />}
+                            {toast.type === 'error' && <FaExclamationCircle style={{ color: 'var(--color-danger)' }} />}
+                            {toast.type === 'info' && <FaInfoCircle style={{ color: 'var(--color-primary)' }} />}
                         </div>
                         <div className="toast-message">{toast.message}</div>
                         <button className="toast-close" onClick={() => removeToast(toast.id)}>
@@ -68,28 +68,28 @@ export const ToastProvider = ({ children }) => {
 
                 .toast {
                     pointer-events: auto;
-                    min-width: 220px;
+                    min-width: 240px;
                     max-width: 360px;
-                    background: rgba(10, 10, 10, 0.75);
-                    backdrop-filter: blur(16px) saturate(180%);
-                    -webkit-backdrop-filter: blur(16px) saturate(180%);
-                    border: 1px solid rgba(255, 255, 255, 0.08);
-                    border-radius: 10px;
-                    padding: 8px 14px;
+                    background: var(--color-surface);
+                    backdrop-filter: blur(16px);
+                    -webkit-backdrop-filter: blur(16px);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-3) var(--space-4);
                     display: flex;
                     align-items: center;
-                    gap: 12px;
-                    color: white;
-                    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+                    gap: var(--space-3);
+                    color: var(--color-text);
+                    box-shadow: var(--shadow-md);
                     animation: slideIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-                    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+                    transition: all 0.25s ease;
                     position: relative;
                     overflow: hidden;
                 }
 
-                .toast.success { border-left: 3px solid #4cd137; }
-                .toast.error { border-left: 3px solid #e74c3c; }
-                .toast.info { border-left: 3px solid #ED5000; }
+                .toast.success { border-left: 3px solid var(--color-success); }
+                .toast.error { border-left: 3px solid var(--color-danger); }
+                .toast.info { border-left: 3px solid var(--color-primary); }
 
                 .toast-icon { 
                     font-size: 1.1rem; 

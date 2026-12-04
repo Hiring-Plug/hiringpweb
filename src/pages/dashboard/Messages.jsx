@@ -1,178 +1,110 @@
-
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../../context/useAuth';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
-import { FaPaperPlane, FaSearch, FaUser, FaCircle, FaChevronLeft } from 'react-icons/fa';
+import { useToast } from '../../context/useToast';
+import Button from '../../components/Button';
+import Badge from '../../components/Badge';
+import EmptyState from '../../components/EmptyState';
+import Skeleton from '../../components/Skeleton';
+import {
+    FaPaperPlane,
+    FaSearch,
+    FaUser,
+    FaChevronLeft,
+    FaComments,
+} from 'react-icons/fa';
 import { sendEmailNotification, EMAIL_TEMPLATES } from '../../services/email';
+
+function formatMessageTime(isoDate) {
+    if (!isoDate) return '';
+    const d = new Date(isoDate);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    return isToday
+        ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
 
 const Messages = () => {
     const { user } = useAuth();
     const location = useLocation();
+    const navigate = useNavigate();
+    const { showToast } = useToast();
+
     const [conversations, setConversations] = useState([]);
     const [activeChat, setActiveChat] = useState(null);
     const [messages, setMessages] = useState([]);
     const [newMessage, setNewMessage] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [loading, setLoading] = useState(true);
+
     const messagesEndRef = useRef(null);
     const messagesAreaRef = useRef(null);
-
-    // 1. Fetch Conversations on Mount
-    useEffect(() => {
-        if (user) {
-            fetchConversations();
-
-            // Subscribe to any changes in conversations involving me
-            const convSubscription = supabase
-                .channel('global-conversations')
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'conversations'
-                }, (payload) => {
-                    const row = payload.new || payload.old;
-                    if (row && (row.participant1_id === user.id || row.participant2_id === user.id)) {
-                        fetchConversations();
-                    }
-                })
-                .subscribe();
-
-            // Subscribe to any NEW messages where I am the receiver (for sidebar unread badges + active chat fallback)
-            const globalMsgSubscription = supabase
-                .channel('global-messages')
-                .on('postgres_changes', {
-                    event: 'INSERT',
-                    schema: 'public',
-                    table: 'messages',
-                    filter: `receiver_id=eq.${user.id}`
-                }, async (payload) => {
-                    console.log('Realtime: Global Message Received', payload);
-
-                    // Priority: if this is for the active chat, mark as read FIRST
-                    if (activeChatRef.current && payload.new.conversation_id === activeChatRef.current.id) {
-                        await markAsRead(activeChatRef.current.id);
-
-                        setMessages(prev => {
-                            if (prev.some(m => m.id === payload.new.id)) return prev;
-                            return [...prev, payload.new];
-                        });
-                        setTimeout(() => scrollToBottom(true), 100);
-                    }
-
-                    // Then fetch conversations to get accurate counts
-                    fetchConversations();
-                })
-                .subscribe((status) => {
-                    console.log(`Realtime: Global Subscription Status: ${status}`);
-                });
-
-            // 3. Handle window focus to re-sync unread status
-            const handleFocus = () => {
-                const activeId = activeChatRef.current?.id;
-                if (activeId) markAsRead(activeId);
-                fetchConversations();
-            };
-            window.addEventListener('focus', handleFocus);
-
-            return () => {
-                supabase.removeChannel(convSubscription);
-                supabase.removeChannel(globalMsgSubscription);
-                window.removeEventListener('focus', handleFocus);
-            };
-        }
-    }, [user]);
-
-    // Track activeChat in a ref for the focus listener
     const activeChatRef = useRef(null);
+
     useEffect(() => {
         activeChatRef.current = activeChat;
     }, [activeChat]);
 
-    // 2. Fetch Messages when Active Chat changes
-    useEffect(() => {
-        if (activeChat) {
-            setMessages([]); // Clear immediately to prevent ghosting
-            fetchMessages(activeChat.id);
-
-            // Subscribe to new messages for this chat
-            const subscription = supabase
-                .channel(`chat:${activeChat.id}`)
-                .on('postgres_changes', {
-                    event: 'INSERT',
-                    schema: 'public',
-                    table: 'messages',
-                    filter: `conversation_id=eq.${activeChat.id}`
-                }, (payload) => {
-                    console.log('Realtime: Active Chat Message Received', payload);
-                    if (payload.new.sender_id !== user.id) {
-                        setMessages(prev => {
-                            if (prev.some(m => m.id === payload.new.id)) return prev;
-                            return [...prev, payload.new];
-                        });
-                        scrollToBottom();
-                    }
-                })
-                .subscribe((status) => {
-                    console.log(`Realtime: Chat Subscription Status: ${status}`);
-                });
-
-            return () => { supabase.removeChannel(subscription); };
-        }
-    }, [activeChat]);
-
-    // 3. Handle direct navigation to a chat
-    useEffect(() => {
-        if (location.state?.conversationId && conversations.length > 0) {
-            const selected = conversations.find(c => c.id === location.state.conversationId);
-            if (selected) setActiveChat(selected);
-        }
-    }, [location.state, conversations]);
-
-    const scrollToBottom = (force = false, smooth = true) => {
+    const scrollToBottom = useCallback((force = false, smooth = true) => {
         if (!messagesAreaRef.current) return;
-
-        // WhatsApp style: auto scroll if already at bottom or if forced (e.g. sent message)
         const scrollArea = messagesAreaRef.current;
         const isNearBottom = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 150;
-
         if (force || isNearBottom) {
             messagesEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
         }
-    };
+    }, []);
 
-    const fetchConversations = async () => {
+    const fetchConversations = useCallback(async () => {
+        if (!user?.id || !supabase) {
+            setLoading(false);
+            return;
+        }
         try {
-            // 1. Get conversations where user is p1 or p2
-            const { data, error } = await supabase
-                .from('conversations')
-                .select(`
-                    *,
-                    p1:participant1_id(username, avatar_url),
-                    p2:participant2_id(username, avatar_url)
-                `)
-                .or(`participant1_id.eq.${user.id},participant2_id.eq.${user.id}`)
-                .order('updated_at', { ascending: false });
+            const [{ data, error }, { data: unreadRows }] = await Promise.all([
+                supabase
+                    .from('conversations')
+                    .select(`
+                        *,
+                        p1:participant1_id(username, avatar_url),
+                        p2:participant2_id(username, avatar_url)
+                    `)
+                    .or(`participant1_id.eq.${user.id},participant2_id.eq.${user.id}`)
+                    .order('updated_at', { ascending: false }),
+                supabase
+                    .from('messages')
+                    .select('conversation_id')
+                    .eq('receiver_id', user.id)
+                    .eq('is_read', false),
+            ]);
 
             if (error) throw error;
 
-            // 2. Format data and identify "other user"
-            const formatted = data.map(conv => {
+            const unreadMap = {};
+            for (const row of unreadRows || []) {
+                unreadMap[row.conversation_id] = (unreadMap[row.conversation_id] || 0) + 1;
+            }
+
+            const formatted = (data || []).map((conv) => {
                 const other = conv.participant1_id === user.id ? conv.p2 : conv.p1;
                 return {
                     ...conv,
-                    otherUser: other
+                    otherUser: other,
+                    unreadCount: unreadMap[conv.id] || 0,
                 };
             });
+
             setConversations(formatted);
         } catch (error) {
             console.error('Error loading chats:', error);
         } finally {
             setLoading(false);
         }
-    };
+    }, [user?.id]);
 
-    const markAsRead = async (convId) => {
+    const markAsRead = useCallback(async (convId) => {
+        if (!user?.id || !supabase) return;
         try {
             await supabase
                 .from('messages')
@@ -181,16 +113,16 @@ const Messages = () => {
                 .eq('receiver_id', user.id)
                 .eq('is_read', false);
 
-            // Update local state to clear badge
-            setConversations(prev => prev.map(c =>
-                c.id === convId ? { ...c, unreadCount: 0 } : c
-            ));
+            setConversations((prev) =>
+                prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c)),
+            );
         } catch (error) {
             console.error('Error marking as read:', error);
         }
-    };
+    }, [user?.id]);
 
-    const fetchMessages = async (convId) => {
+    const fetchMessages = useCallback(async (convId) => {
+        if (!supabase) return;
         const { data } = await supabase
             .from('messages')
             .select('*')
@@ -198,70 +130,157 @@ const Messages = () => {
             .order('created_at', { ascending: true });
 
         setMessages(data || []);
-        await markAsRead(convId); // Mark as read when opened
-        setTimeout(() => scrollToBottom(true, false), 50); // Force INSTANT scroll on load
-    };
+        await markAsRead(convId);
+        setTimeout(() => scrollToBottom(true, false), 50);
+    }, [markAsRead, scrollToBottom]);
+
+    // 1. Fetch Conversations & Global Realtime Subscriptions
+    useEffect(() => {
+        if (!user?.id || !supabase) return;
+        fetchConversations();
+
+        const convSubscription = supabase
+            .channel('global-conversations')
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'conversations',
+            }, (payload) => {
+                const row = payload.new || payload.old;
+                if (row && (row.participant1_id === user.id || row.participant2_id === user.id)) {
+                    fetchConversations();
+                }
+            })
+            .subscribe();
+
+        const globalMsgSubscription = supabase
+            .channel('global-messages')
+            .on('postgres_changes', {
+                event: 'INSERT',
+                schema: 'public',
+                table: 'messages',
+                filter: `receiver_id=eq.${user.id}`,
+            }, async (payload) => {
+                if (activeChatRef.current && payload.new.conversation_id === activeChatRef.current.id) {
+                    await markAsRead(activeChatRef.current.id);
+                    setMessages((prev) => {
+                        if (prev.some((m) => m.id === payload.new.id)) return prev;
+                        return [...prev, payload.new];
+                    });
+                    setTimeout(() => scrollToBottom(true), 100);
+                }
+                fetchConversations();
+            })
+            .subscribe();
+
+        const handleFocus = () => {
+            const activeId = activeChatRef.current?.id;
+            if (activeId) markAsRead(activeId);
+            fetchConversations();
+        };
+        window.addEventListener('focus', handleFocus);
+
+        return () => {
+            supabase.removeChannel(convSubscription);
+            supabase.removeChannel(globalMsgSubscription);
+            window.removeEventListener('focus', handleFocus);
+        };
+    }, [user?.id, fetchConversations, markAsRead, scrollToBottom]);
+
+    // 2. Fetch Messages when Active Chat changes
+    useEffect(() => {
+        if (!activeChat || !user?.id || !supabase) return;
+        setMessages([]);
+        fetchMessages(activeChat.id);
+
+        const subscription = supabase
+            .channel(`chat:${activeChat.id}`)
+            .on('postgres_changes', {
+                event: 'INSERT',
+                schema: 'public',
+                table: 'messages',
+                filter: `conversation_id=eq.${activeChat.id}`,
+            }, (payload) => {
+                if (payload.new.sender_id !== user.id) {
+                    setMessages((prev) => {
+                        if (prev.some((m) => m.id === payload.new.id)) return prev;
+                        return [...prev, payload.new];
+                    });
+                    scrollToBottom();
+                }
+            })
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(subscription);
+        };
+    }, [activeChat, user?.id, fetchMessages, scrollToBottom]);
+
+    // 3. Handle direct navigation to a chat
+    useEffect(() => {
+        if (location.state?.conversationId && conversations.length > 0) {
+            const selected = conversations.find((c) => c.id === location.state.conversationId);
+            if (selected) setActiveChat(selected);
+        }
+    }, [location.state, conversations]);
 
     const handleSendMessage = async (e) => {
         e.preventDefault();
         if (!newMessage.trim() || !activeChat) return;
 
         const text = newMessage;
-        setNewMessage(''); // optimistic clear
+        setNewMessage('');
 
-        const otherUserId = activeChat.participant1_id === user.id ? activeChat.participant2_id : activeChat.participant1_id;
+        const otherUserId =
+            activeChat.participant1_id === user.id
+                ? activeChat.participant2_id
+                : activeChat.participant1_id;
 
         try {
-            // Optimistic update for immediate feedback
             const optimisticMsg = {
                 id: Date.now(),
                 conversation_id: activeChat.id,
                 sender_id: user.id,
                 receiver_id: otherUserId,
                 content: text,
-                created_at: new Date().toISOString()
+                created_at: new Date().toISOString(),
             };
-            setMessages(prev => [...prev, optimisticMsg]);
-            setTimeout(() => scrollToBottom(true), 50); // Aggressive auto-scroll for sent message
+            setMessages((prev) => [...prev, optimisticMsg]);
+            setTimeout(() => scrollToBottom(true), 50);
 
-            // 1. Insert Message
             const { error: msgError } = await supabase.from('messages').insert([{
                 conversation_id: activeChat.id,
                 sender_id: user.id,
                 receiver_id: otherUserId,
-                content: text
+                content: text,
             }]);
-
             if (msgError) throw msgError;
 
-            // 2. Update Conversation (last_message, updated_at) to bump it up
-            await supabase.from('conversations')
+            await supabase
+                .from('conversations')
                 .update({ last_message: text, updated_at: new Date() })
                 .eq('id', activeChat.id);
 
-            // 3. Trigger Notification for Receiver
             await supabase.from('notifications').insert([{
                 user_id: otherUserId,
                 type: 'message',
                 content: `New message from ${user.user_metadata?.username || 'User'}`,
                 link: '/app/messages',
-                is_read: false
+                is_read: false,
             }]);
 
-            // 4. Send Email Notification (Async, don't await)
             const template = EMAIL_TEMPLATES.NEW_MESSAGE(user.user_metadata?.username || 'Someone', text);
             sendEmailNotification({
                 recipientUserId: otherUserId,
-                ...template
+                ...template,
             });
-
         } catch (error) {
             console.error('Send error:', error);
-            alert('Failed to send');
+            showToast('Failed to send message. Please try again.', 'error');
         }
     };
 
-    const filteredConversations = conversations.filter(chat => {
+    const filteredConversations = conversations.filter((chat) => {
         if (!searchQuery.trim()) return true;
         const name = (chat.otherUser?.username || '').toLowerCase();
         const lastMsg = (chat.last_message || '').toLowerCase();
@@ -269,384 +288,520 @@ const Messages = () => {
         return name.includes(query) || lastMsg.includes(query);
     });
 
+    const totalUnread = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+
     return (
-        <div className="messages-layout">
-            {/* Left: Chat List */}
-            <div className="chat-sidebar">
-                <div className="sidebar-header">
-                    <h2>Messages</h2>
-                    <div className="search-bar">
-                        <FaSearch />
+        <div className={`hp-messages-shell ${activeChat ? 'has-active-chat' : ''}`}>
+            {/* Left Pane: Conversation List */}
+            <aside className="hp-chat-sidebar">
+                <div className="hp-chat-sidebar-head">
+                    <div className="hp-chat-title-row">
+                        <h2>Messages</h2>
+                        {totalUnread > 0 && <Badge variant="orange">{totalUnread} unread</Badge>}
+                    </div>
+                    <div className="hp-chat-search">
+                        <FaSearch className="hp-chat-search-ic" />
                         <input
-                            placeholder="Search..."
+                            type="search"
+                            placeholder="Search conversations..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                         />
                     </div>
                 </div>
-                <div className="convo-list">
+
+                <div className="hp-convo-list">
                     {loading ? (
-                        <p className="p-4 text-center">Loading...</p>
-                    ) : filteredConversations.length === 0 ? (
-                        <p className="p-4 text-center text-gray-500">
-                            {searchQuery ? 'No matching conversations.' : 'No messages yet.'}
-                        </p>
-                    ) : (
-                        filteredConversations.map(chat => (
-                            <div
-                                key={chat.id}
-                                className={`convo-item ${activeChat?.id === chat.id ? 'active' : ''}`}
-                                onClick={() => setActiveChat(chat)}
-                            >
-                                <div className="user-avatar">
-                                    {chat.otherUser?.avatar_url ? (
-                                        <img src={chat.otherUser.avatar_url} alt="User" />
-                                    ) : <FaUser />}
-                                </div>
-                                <div className="convo-info">
-                                    <h4>{chat.otherUser?.username || 'Unknown'}</h4>
-                                    <div className="bottom-details">
-                                        <p className="preview">{chat.last_message || 'Start chatting...'}</p>
-                                        <span className="time">
-                                            {new Date(chat.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                        </span>
+                        <div className="hp-convo-skeletons">
+                            {[1, 2, 3, 4].map((i) => (
+                                <div key={i} className="hp-convo-skel-row">
+                                    <Skeleton width="42px" height="42px" circle />
+                                    <div style={{ flex: 1 }}>
+                                        <Skeleton width="55%" height="0.95rem" style={{ marginBottom: '6px' }} />
+                                        <Skeleton width="80%" height="0.8rem" />
                                     </div>
                                 </div>
-                            </div>
-                        ))
+                            ))}
+                        </div>
+                    ) : conversations.length === 0 ? (
+                        <div className="hp-convo-empty">
+                            <EmptyState
+                                icon={<FaComments />}
+                                title="No conversations yet"
+                                description="Apply to roles or message candidates from your Applications pipeline to start a thread."
+                                actionLabel="Go to Applications"
+                                onAction={() => navigate('/app/applications')}
+                            />
+                        </div>
+                    ) : filteredConversations.length === 0 ? (
+                        <p className="hp-no-results">No conversations match &ldquo;{searchQuery}&rdquo;.</p>
+                    ) : (
+                        filteredConversations.map((chat) => {
+                            const isActive = activeChat?.id === chat.id;
+                            const otherName = chat.otherUser?.username || 'Member';
+                            return (
+                                <button
+                                    key={chat.id}
+                                    type="button"
+                                    className={`hp-convo-item ${isActive ? 'active' : ''}`}
+                                    onClick={() => setActiveChat(chat)}
+                                >
+                                    <div className="hp-convo-avatar">
+                                        {chat.otherUser?.avatar_url ? (
+                                            <img src={chat.otherUser.avatar_url} alt={otherName} />
+                                        ) : (
+                                            otherName.charAt(0).toUpperCase() || <FaUser />
+                                        )}
+                                    </div>
+
+                                    <div className="hp-convo-body">
+                                        <div className="hp-convo-top">
+                                            <h4>{otherName}</h4>
+                                            <span className="hp-convo-time">{formatMessageTime(chat.updated_at)}</span>
+                                        </div>
+                                        <div className="hp-convo-bottom">
+                                            <p>{chat.last_message || 'Start chatting...'}</p>
+                                            {chat.unreadCount > 0 && (
+                                                <Badge variant="solid">{chat.unreadCount}</Badge>
+                                            )}
+                                        </div>
+                                    </div>
+                                </button>
+                            );
+                        })
                     )}
                 </div>
-            </div>
+            </aside>
 
-            {/* Right: Active Chat */}
-            <div className="chat-main">
+            {/* Right Pane: Active Thread */}
+            <section className="hp-chat-thread">
                 {activeChat ? (
                     <>
-                        <div className="chat-header">
-                            <div className="mobile-back" onClick={() => setActiveChat(null)}>
+                        <header className="hp-thread-header">
+                            <button
+                                type="button"
+                                className="hp-thread-back"
+                                onClick={() => setActiveChat(null)}
+                                aria-label="Back to conversations"
+                            >
                                 <FaChevronLeft />
-                            </div>
-                            <div className="header-user">
-                                <div className="user-avatar sm">
-                                    {activeChat.otherUser?.avatar_url ? (
-                                        <img src={activeChat.otherUser.avatar_url} alt="User" />
-                                    ) : <FaUser />}
-                                </div>
-                                <h3>{activeChat.otherUser?.username}</h3>
-                            </div>
-                        </div>
+                            </button>
 
-                        <div className="messages-area" ref={messagesAreaRef}>
-                            {messages.map((msg, i) => (
-                                <div key={i} className={`message-bubble ${msg.sender_id === user.id ? 'sent' : 'received'}`}>
-                                    <p>{msg.content}</p>
-                                    <span className="msg-time">
-                                        {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                    </span>
+                            <div className="hp-thread-user">
+                                <div className="hp-convo-avatar sm">
+                                    {activeChat.otherUser?.avatar_url ? (
+                                        <img src={activeChat.otherUser.avatar_url} alt={activeChat.otherUser?.username} />
+                                    ) : (
+                                        (activeChat.otherUser?.username || 'U').charAt(0).toUpperCase()
+                                    )}
                                 </div>
-                            ))}
+                                <div>
+                                    <h3>{activeChat.otherUser?.username || 'Member'}</h3>
+                                    <span className="hp-thread-status">Direct Message</span>
+                                </div>
+                            </div>
+
+                            {activeChat.otherUser?.username && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => navigate(`/u/${activeChat.otherUser.username}`)}
+                                >
+                                    View Profile
+                                </Button>
+                            )}
+                        </header>
+
+                        <div className="hp-messages-scroll" ref={messagesAreaRef}>
+                            {messages.length === 0 ? (
+                                <div className="hp-thread-empty">
+                                    <p>No messages yet. Say hello to start the conversation!</p>
+                                </div>
+                            ) : (
+                                messages.map((msg, i) => {
+                                    const isSent = msg.sender_id === user.id;
+                                    return (
+                                        <div key={msg.id || i} className={`hp-bubble-row ${isSent ? 'sent' : 'received'}`}>
+                                            <div className={`hp-bubble ${isSent ? 'sent' : 'received'}`}>
+                                                <p>{msg.content}</p>
+                                                <span className="hp-msg-time">
+                                                    {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
                             <div ref={messagesEndRef} />
                         </div>
 
-                        <form className="chat-input-area" onSubmit={handleSendMessage}>
+                        <form className="hp-thread-input-bar" onSubmit={handleSendMessage}>
                             <input
                                 value={newMessage}
                                 onChange={(e) => setNewMessage(e.target.value)}
-                                placeholder="Type a message..."
+                                placeholder="Write a message..."
                             />
-                            <button type="submit" disabled={!newMessage.trim()}>
-                                <FaPaperPlane />
-                            </button>
+                            <Button
+                                type="submit"
+                                variant="primary"
+                                size="md"
+                                disabled={!newMessage.trim()}
+                                aria-label="Send message"
+                            >
+                                <FaPaperPlane /> Send
+                            </Button>
                         </form>
                     </>
                 ) : (
-                    <div className="no-chat-selected">
-                        <FaPaperPlane className="big-icon" />
-                        <h3>Select a conversation</h3>
-                        <p>Choose a thread from the left to start chatting.</p>
+                    <div className="hp-no-thread">
+                        <EmptyState
+                            icon={<FaComments />}
+                            title={conversations.length === 0 ? 'Your inbox is empty' : 'Select a conversation'}
+                            description={
+                                conversations.length === 0
+                                    ? 'Start a conversation from an application or browse open roles.'
+                                    : 'Choose a thread from the left to read and reply.'
+                            }
+                            actionLabel={conversations.length === 0 ? 'Browse Jobs' : undefined}
+                            onAction={conversations.length === 0 ? () => navigate('/app/jobs') : undefined}
+                        />
                     </div>
                 )}
-            </div>
+            </section>
 
             <style>{`
-                .messages-layout {
+                .hp-messages-shell {
+                    max-width: 1200px;
+                    margin: 0 auto;
                     display: grid;
-                    grid-template-columns: 350px 1fr;
-                    height: calc(100vh - 120px);
-                    background: #0b0b0b;
-                    border: 1px solid #222;
-                    border-radius: 16px;
+                    grid-template-columns: 340px minmax(0, 1fr);
+                    height: calc(100vh - 116px);
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
                     overflow: hidden;
-                    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+                    box-shadow: var(--shadow-md);
                 }
 
-                /* Sidebar */
-                .chat-sidebar {
-                    border-right: 1px solid #1a1a1a;
+                /* Left Conversation List */
+                .hp-chat-sidebar {
+                    border-right: 1px solid var(--color-border);
                     display: flex;
                     flex-direction: column;
-                    background: #0f0f0f;
+                    min-height: 0;
+                    background: var(--color-bg);
                 }
-                .sidebar-header {
-                    padding: 1.5rem;
-                    border-bottom: 1px solid #1a1a1a;
+                .hp-chat-sidebar-head {
+                    padding: var(--space-4);
+                    border-bottom: 1px solid var(--color-border);
                     display: flex;
                     flex-direction: column;
-                    gap: 12px;
+                    gap: var(--space-3);
                 }
-                .sidebar-header h2 { margin: 0; font-size: 1.4rem; color: #fff; font-weight: 800; }
-                .search-bar {
-                    background: #1a1a1a;
+                .hp-chat-title-row {
                     display: flex;
                     align-items: center;
-                    padding: 0 1rem;
-                    border-radius: 12px;
-                    gap: 10px;
-                    color: #555;
-                    border: 1px solid #222;
+                    justify-content: space-between;
+                    gap: var(--space-2);
                 }
-                .search-bar input {
-                    background: transparent;
-                    border: none;
-                    color: white;
-                    padding: 8px 0;
+                .hp-chat-title-row h2 {
+                    margin: 0;
+                    font-size: var(--text-xl);
+                    color: var(--color-text);
+                }
+                .hp-chat-search {
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                }
+                .hp-chat-search-ic {
+                    position: absolute;
+                    left: var(--space-3);
+                    color: var(--color-text-subtle);
+                    font-size: var(--text-xs);
+                    pointer-events: none;
+                }
+                .hp-chat-search input {
                     width: 100%;
-                    outline: none;
-                    font-size: 0.85rem;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-2) var(--space-3) var(--space-2) calc(var(--space-6) + var(--space-2));
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                }
+                .hp-chat-search input::placeholder { color: var(--color-text-subtle); }
+                .hp-chat-search input:focus {
+                    border-color: var(--color-primary);
+                    box-shadow: 0 0 0 3px var(--color-primary-soft);
                 }
 
-                .convo-list {
+                .hp-convo-list {
                     flex: 1;
                     overflow-y: auto;
-                    scrollbar-width: thin;
-                    scrollbar-color: #222 transparent;
                 }
-                .convo-item {
+                .hp-convo-skeletons {
+                    padding: var(--space-4);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-convo-skel-row {
                     display: flex;
                     align-items: center;
-                    gap: 12px;
-                    padding: 1rem 1.5rem;
-                    cursor: pointer;
-                    transition: all 0.2s ease;
-                    border-bottom: 1px solid #141414;
+                    gap: var(--space-3);
                 }
-                .convo-item:hover {
-                    background: #141414;
+                .hp-convo-empty {
+                    padding: var(--space-4);
                 }
-                .convo-item.active {
-                    background: rgba(237, 80, 0, 0.08);
+                .hp-no-results {
+                    padding: var(--space-6);
+                    text-align: center;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+
+                .hp-convo-item {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    width: 100%;
+                    padding: var(--space-3) var(--space-4);
+                    border-bottom: 1px solid var(--color-border);
+                    text-align: left;
+                    transition: background 0.15s ease;
                     position: relative;
                 }
-                .convo-item.active::after {
+                .hp-convo-item:hover {
+                    background: var(--color-surface-elevated);
+                }
+                .hp-convo-item.active {
+                    background: var(--color-primary-soft);
+                }
+                .hp-convo-item.active::before {
                     content: '';
                     position: absolute;
                     left: 0;
                     top: 0;
                     bottom: 0;
-                    width: 4px;
-                    background: var(--primary-orange);
+                    width: 3px;
+                    background: var(--color-primary);
                 }
 
-                .user-avatar {
-                    width: 48px;
-                    height: 48px;
-                    border-radius: 50%;
-                    background: #222;
+                .hp-convo-avatar {
+                    width: 42px;
+                    height: 42px;
+                    border-radius: var(--radius-full);
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    font-weight: 700;
+                    font-size: var(--text-sm);
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    color: #666;
                     flex-shrink: 0;
-                    border: 1px solid #333;
                     overflow: hidden;
                 }
-                .user-avatar img { width: 100%; height: 100%; object-fit: cover; }
+                .hp-convo-avatar.sm {
+                    width: 36px;
+                    height: 36px;
+                    font-size: var(--text-xs);
+                }
+                .hp-convo-avatar img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                }
 
-                .convo-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-                .convo-info h4 { margin: 0; font-size: 1rem; color: #eee; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                .bottom-details { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-                .time { font-size: 0.7rem; color: #555; white-space: nowrap; }
-                .preview { margin: 0; font-size: 0.85rem; color: #777; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
-
-                /* Main Chat */
-                .chat-main {
+                .hp-convo-body {
+                    flex: 1;
+                    min-width: 0;
                     display: flex;
                     flex-direction: column;
-                    background: #080808;
-                    position: relative;
-                    height: 100%;
-                    overflow: hidden;
+                    gap: 3px;
                 }
-                .chat-header {
-                    padding: 0.8rem 1.5rem;
-                    border-bottom: 1px solid #1a1a1a;
+                .hp-convo-top {
                     display: flex;
-                    justify-content: space-between;
                     align-items: center;
-                    background: #0f0f0f;
-                    z-index: 10;
+                    justify-content: space-between;
+                    gap: var(--space-2);
                 }
-                .header-user { display: flex; align-items: center; gap: 12px; }
-                .user-avatar.sm { width: 36px; height: 36px; border-radius: 50%; }
-                .chat-header h3 { margin: 0; font-size: 1.05rem; color: #fff; font-weight: 600; }
+                .hp-convo-top h4 {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text);
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+                .hp-convo-time {
+                    font-size: 0.72rem;
+                    color: var(--color-text-subtle);
+                    flex-shrink: 0;
+                }
+                .hp-convo-bottom {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-2);
+                }
+                .hp-convo-bottom p {
+                    margin: 0;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
 
-                .messages-area {
+                /* Right Thread Pane */
+                .hp-chat-thread {
+                    display: flex;
+                    flex-direction: column;
+                    min-height: 0;
+                    background: var(--color-bg);
+                }
+                .hp-thread-header {
+                    padding: var(--space-3) var(--space-5);
+                    border-bottom: 1px solid var(--color-border);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-3);
+                    background: var(--color-bg);
+                }
+                .hp-thread-back {
+                    display: none;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text);
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                }
+                .hp-thread-user {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    flex: 1;
+                    min-width: 0;
+                }
+                .hp-thread-user h3 {
+                    margin: 0;
+                    font-size: var(--text-base);
+                    color: var(--color-text);
+                }
+                .hp-thread-status {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-subtle);
+                }
+
+                .hp-messages-scroll {
                     flex: 1;
                     overflow-y: auto;
-                    padding: 2rem 1.5rem;
+                    padding: var(--space-5);
                     display: flex;
                     flex-direction: column;
-                    gap: 8px;
-                    background-image: radial-gradient(#111 1px, transparent 1px);
-                    background-size: 20px 20px;
-                    scrollbar-width: thin;
-                    scrollbar-color: #333 transparent;
+                    gap: var(--space-3);
                 }
-                
-                .message-bubble {
-                    max-width: 75%;
-                    padding: 10px 14px;
-                    border-radius: 12px;
-                    position: relative;
-                    font-size: 0.95rem;
+                .hp-thread-empty {
+                    margin: auto;
+                    text-align: center;
+                    color: var(--color-text-subtle);
+                    font-size: var(--text-sm);
+                }
+                .hp-bubble-row {
+                    display: flex;
+                    width: 100%;
+                }
+                .hp-bubble-row.sent { justify-content: flex-end; }
+                .hp-bubble-row.received { justify-content: flex-start; }
+
+                .hp-bubble {
+                    max-width: 72%;
+                    padding: var(--space-3) var(--space-4);
+                    border-radius: var(--radius);
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                }
+                .hp-bubble.sent {
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    border-bottom-right-radius: 2px;
+                }
+                .hp-bubble.received {
+                    background: var(--color-surface-white);
+                    color: var(--color-text-on-white);
+                    border-bottom-left-radius: 2px;
+                }
+                .hp-bubble p {
+                    margin: 0;
+                    font-size: var(--text-sm);
                     line-height: 1.45;
-                    box-shadow: 0 1px 2px rgba(0,0,0,0.2);
-                    word-wrap: break-word;
+                    word-break: break-word;
                 }
-                .message-bubble.received {
-                    align-self: flex-start;
-                    background: #1e1e1e;
-                    color: #e0e0e0;
-                    border-top-left-radius: 2px;
-                }
-                .message-bubble.sent {
+                .hp-msg-time {
+                    font-size: 0.68rem;
+                    opacity: 0.72;
                     align-self: flex-end;
-                    background: #d44e00;
-                    color: white;
-                    border-top-right-radius: 2px;
-                }
-                
-                .msg-time {
-                    display: block;
-                    font-size: 0.7rem;
-                    margin-top: 4px;
-                    opacity: 0.6;
-                    text-align: right;
                 }
 
-                .chat-input-area {
-                    padding: 1rem 1.5rem;
-                    background: #0f0f0f;
+                .hp-thread-input-bar {
+                    padding: var(--space-3) var(--space-4);
+                    border-top: 1px solid var(--color-border);
                     display: flex;
-                    gap: 12px;
                     align-items: center;
-                    border-top: 1px solid #1a1a1a;
+                    gap: var(--space-3);
+                    background: var(--color-bg);
                 }
-                .chat-input-area input {
+                .hp-thread-input-bar input {
                     flex: 1;
-                    background: #1a1a1a;
-                    border: 1px solid #222;
-                    padding: 12px 18px;
-                    border-radius: 24px;
-                    color: white;
-                    outline: none;
-                    font-size: 0.95rem;
-                    transition: border-color 0.2s;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-3) var(--space-4);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
                 }
-                .chat-input-area input:focus { border-color: var(--primary-orange); }
-                .chat-input-area button {
-                    background: var(--primary-orange);
-                    border: none;
-                    width: 44px;
-                    height: 44px;
-                    border-radius: 50%;
-                    color: white;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    cursor: pointer;
-                    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-                    flex-shrink: 0;
+                .hp-thread-input-bar input::placeholder { color: var(--color-text-subtle); }
+                .hp-thread-input-bar input:focus {
+                    border-color: var(--color-primary);
+                    box-shadow: 0 0 0 3px var(--color-primary-soft);
                 }
-                .chat-input-area button:disabled { background: #222; color: #555; cursor: default; }
-                .chat-input-area button:hover:not(:disabled) { transform: scale(1.08); background: #f05a00; }
-                .chat-input-area button:active:not(:disabled) { transform: scale(0.95); }
 
-                .no-chat-selected {
-                    flex: 1;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
-                    color: #333;
-                    background: #080808;
+                .hp-no-thread {
+                    margin: auto;
+                    padding: var(--space-6);
+                    width: 100%;
+                    max-width: 420px;
                 }
-                .big-icon { font-size: 5rem; opacity: 0.05; margin-bottom: 1.5rem; }
-                .no-chat-selected h3 { margin: 0 0 0.5rem 0; color: #444; font-weight: 700; }
-                .no-chat-selected p { margin: 0; color: #333; font-size: 0.95rem; }
 
-                @media (max-width: 900px) {
-                    /* Remove DashboardLayout padding on mobile for this page */
-                    .content-scrollable { padding: 0 !important; }
-                    
-                    .messages-layout { 
+                @media (max-width: 768px) {
+                    .hp-messages-shell {
                         grid-template-columns: 1fr;
-                        margin: 0;
-                        height: calc(100vh - 64px); 
-                        border-radius: 0;
-                        border: none;
-                        background: #080808;
-                        width: 100%;
+                        height: calc(100vh - 160px);
                     }
-                    
-                    /* Secondary target for deeper specificity if needed */
-                    .main-content .content-scrollable {
-                        padding: 0 !important;
+                    .hp-messages-shell.has-active-chat .hp-chat-sidebar {
+                        display: none;
                     }
-
-                    .chat-sidebar {
-                        display: ${activeChat ? 'none' : 'flex'};
-                        width: 100%;
-                        border-right: none;
+                    .hp-messages-shell:not(.has-active-chat) .hp-chat-thread {
+                        display: none;
                     }
-                    .chat-main {
-                        display: ${activeChat ? 'flex' : 'none'};
-                        width: 100%;
-                        background: #080808;
+                    .hp-messages-shell.has-active-chat .hp-chat-thread {
+                        position: fixed;
+                        inset: 0;
+                        z-index: 120;
+                        height: 100vh;
                     }
-                    .chat-header {
-                        border-bottom: 1px solid #1a1a1a;
-                        padding: 0.8rem 1rem;
+                    .hp-thread-back {
+                        display: inline-flex;
                     }
-                    .messages-area {
-                        padding: 1.5rem 1rem;
+                    .hp-bubble {
+                        max-width: 85%;
                     }
-                    .chat-input-area {
-                        background: #080808; /* Same as chat area */
-                        border-top: none; /* No side lines/bottom lines */
-                        padding: 1rem;
-                    }
-                    .chat-input-area input {
-                        background: #151515;
-                        border-color: #222;
-                    }
-                    
-                    .sidebar-header { padding: 1rem; }
-                    .search-bar, .convo-info, .sidebar-header h2 { display: flex; }
-                    .top-row h4 { font-size: 1.1rem; }
-                    .convo-item { padding: 1.2rem 1.5rem; gap: 15px; }
-                    
-                    /* Add a back button for mobile chat */
-                    .mobile-back {
-                        display: block;
-                        margin-right: 15px;
-                        font-size: 1.2rem;
-                        color: #888;
-                        cursor: pointer;
-                    }
-                }
-                @media (min-width: 901px) {
-                    .mobile-back { display: none; }
                 }
             `}</style>
         </div>

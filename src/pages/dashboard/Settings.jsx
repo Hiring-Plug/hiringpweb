@@ -1,112 +1,159 @@
-
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
+import { useConfirm } from '../../components/useConfirm';
 import { supabase, supabaseUrl, supabaseAnonKey } from '../../supabaseClient';
-import Button from '../../components/Button';
-import { FaUser, FaSave, FaGlobe, FaTwitter, FaImage, FaCoins, FaRocket, FaUserCheck, FaUserTimes, FaUsers, FaTelegram, FaDiscord, FaLinkedin, FaWallet, FaSpinner } from 'react-icons/fa';
-import { useAccount, useSignMessage, useDisconnect } from 'wagmi';
+import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
+import Button from '../../components/Button';
+import Card from '../../components/Card';
+import Badge from '../../components/Badge';
+import Tabs from '../../components/Tabs';
+import Input from '../../components/Input';
+import {
+    FaUser,
+    FaBell,
+    FaShieldAlt,
+    FaLock,
+    FaWallet,
+    FaEnvelope,
+    FaSpinner,
+    FaTrash,
+    FaFileAlt,
+    FaExclamationTriangle,
+    FaUserCheck,
+    FaUserTimes,
+    FaSignOutAlt,
+    FaExternalLinkAlt,
+} from 'react-icons/fa';
 
 const Settings = () => {
-    const { user, requestWalletNonce } = useAuth();
-    const [loading, setLoading] = useState(false);
+    const { user, requestWalletNonce, signOut } = useAuth();
+    const { showToast } = useToast();
+    const { confirm } = useConfirm();
+    const navigate = useNavigate();
 
-    const role = user?.user_metadata?.role || 'talent';
+    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
     const isProject = role === 'project';
 
-    // Unified Form State
-    const [formData, setFormData] = useState({
-        username: '',
-        full_name: '',
-        website: '',
-        bio: '',
-        primary_skill: '', // Role for talent, Category for project
-        location: '',
-        // Project Specifics
-        banner_url: '',
-        avatar_url: '',
-        services: '',
-        tvl: '',
-        funding: '',
-        // Social Links
-        social_links: {
-            linkedin: '',
-            twitter: '',
-            telegram: '',
-            discord: '',
-            website: '' // Separate website field if needed, or sync with main website
-        },
-        // Talent Specifics
-        skills: '', // Comma separated for editing
-        experience: [] // Array of objects
-    });
+    const [activeTab, setActiveTab] = useState('account'); // 'account' | 'notifications' | 'privacy' | 'security'
+    const [saving, setSaving] = useState(false);
 
-    const [uploading, setUploading] = useState(false);
-    const [pendingConnections, setPendingConnections] = useState([]);
-    const [fetchingConnections, setFetchingConnections] = useState(false);
-
-    // Auth Data (Email / Password)
-    const [authData, setAuthData] = useState({
-        email: '',
-        password: '',
-        message: ''
-    });
-
-    // Wallet linking state
+    // Account: Email & Wallet
+    const [emailInput, setEmailInput] = useState('');
     const [userWallets, setUserWallets] = useState([]);
     const [isLinkingWallet, setIsLinkingWallet] = useState(false);
-    const [linkingLoading, setLinkingLoading] = useState(false); // New loading state for UX
+    const [linkingLoading, setLinkingLoading] = useState(false);
+    const [pendingConnections, setPendingConnections] = useState([]);
+
+    // Notifications
+    const [notifPrefs, setNotifPrefs] = useState({
+        email_messages: true,
+        email_applications: true,
+        in_app_sounds: true,
+    });
+
+    // Privacy
+    const [deleteConfirmText, setDeleteConfirmText] = useState('');
+
+    // Security: Password
+    const [passwordForm, setPasswordForm] = useState({
+        password: '',
+        confirmPassword: '',
+    });
 
     // Web3 Hooks
     const { address, isConnected } = useAccount();
     const { signMessageAsync } = useSignMessage();
     const { openConnectModal } = useConnectModal();
-    useDisconnect();
 
-    useEffect(() => {
-        if (user) {
-            fetchProfile();
-            fetchWallets();
-            if (role === 'talent') {
-                fetchPendingConnections();
-            }
-            setAuthData(prev => ({
-                ...prev,
-                email: user.email?.endsWith('@wallet.local') ? '' : user.email
-            }));
-        }
-    }, [user, role]);
-
-    const fetchWallets = async () => {
+    const fetchWallets = useCallback(async () => {
+        if (!user?.id || !supabase) return;
         const { data } = await supabase.from('wallets').select('*').eq('user_id', user.id);
         if (data) setUserWallets(data);
-    };
+    }, [user?.id]);
 
-    // Linking Wallet Effect
-    useEffect(() => {
-        console.log("Wallet Status (Settings):", { isConnected, address });
-        if (isLinkingWallet && isConnected && address) {
-            handleLinkWallet();
+    const fetchPendingConnections = useCallback(async () => {
+        if (!user?.id || !supabase || isProject) return;
+        try {
+            const { data: followsData, error: followsError } = await supabase
+                .from('follows')
+                .select('id, follower_id')
+                .eq('following_id', user.id)
+                .eq('status', 'pending');
+
+            if (followsError) throw followsError;
+            if (!followsData || followsData.length === 0) {
+                setPendingConnections([]);
+                return;
+            }
+
+            const followerIds = followsData.map((f) => f.follower_id);
+            const { data: profilesData } = await supabase
+                .from('profiles')
+                .select('id, username, avatar_url, full_name')
+                .in('id', followerIds);
+
+            const profilesMap = (profilesData || []).reduce((acc, p) => ({ ...acc, [p.id]: p }), {});
+            setPendingConnections(
+                followsData.map((f) => ({ ...f, profiles: profilesMap[f.follower_id] || null })),
+            );
+        } catch (err) {
+            console.error('Error fetching pending connections:', err);
         }
-    }, [isConnected, address, isLinkingWallet]);
+    }, [user?.id, isProject]);
 
-    const handleLinkWallet = async () => {
+    useEffect(() => {
+        if (!user) return;
+        setEmailInput(user.email?.endsWith('@wallet.local') ? '' : user.email || '');
+        if (user.user_metadata?.notification_prefs) {
+            setNotifPrefs((prev) => ({ ...prev, ...user.user_metadata.notification_prefs }));
+        }
+        fetchWallets();
+        fetchPendingConnections();
+    }, [user, fetchWallets, fetchPendingConnections]);
+
+    const removeWallet = useCallback(async (walletId, silent = false) => {
+        if (!silent) {
+            const ok = await confirm('Remove this linked wallet from your account?', {
+                title: 'Remove Wallet',
+                confirmText: 'Remove',
+                variant: 'error',
+            });
+            if (!ok) return;
+        }
+
+        if (!silent) setSaving(true);
+        try {
+            const { error } = await supabase.from('wallets').delete().eq('id', walletId);
+            if (error) throw error;
+            await fetchWallets();
+            if (!silent) showToast('Wallet removed.', 'success');
+        } catch (err) {
+            if (!silent) showToast('Error removing wallet: ' + err.message, 'error');
+            throw err;
+        } finally {
+            if (!silent) setSaving(false);
+        }
+    }, [confirm, fetchWallets, showToast]);
+
+    const handleLinkWallet = useCallback(async () => {
         if (!address || !user) return;
 
-        // "Change wallet" logic: if user already has wallets, ask to replace
         if (userWallets.length > 0) {
             const currentWallet = userWallets[0].wallet_address;
             if (currentWallet.toLowerCase() === address.toLowerCase()) {
-                alert("This wallet is already linked to your account.");
+                showToast('This wallet is already linked to your account.', 'info');
                 setIsLinkingWallet(false);
                 return;
             }
 
-            const confirmReplace = window.confirm(
-                `You already have a wallet linked (${currentWallet.substring(0, 6)}...). \n\nDo you want to REPLACE it with your current wallet (${address.substring(0, 6)}...)?`
+            const ok = await confirm(
+                `Replace your linked wallet (${currentWallet.slice(0, 6)}...) with ${address.slice(0, 6)}...?`,
+                { title: 'Replace Wallet', confirmText: 'Replace' },
             );
-
-            if (!confirmReplace) {
+            if (!ok) {
                 setIsLinkingWallet(false);
                 return;
             }
@@ -114,10 +161,9 @@ const Settings = () => {
             setLinkingLoading(true);
             try {
                 for (const w of userWallets) {
-                    await removeWallet(w.id, true); // Silent remove
+                    await removeWallet(w.id, true);
                 }
-            } catch (err) {
-                console.error("Replacement failed:", err);
+            } catch {
                 setLinkingLoading(false);
                 setIsLinkingWallet(false);
                 return;
@@ -126,803 +172,669 @@ const Settings = () => {
 
         try {
             setLinkingLoading(true);
-            console.log("Starting wallet linking for:", address);
-
             const { data: { session } } = await supabase.auth.getSession();
-            if (!session) throw new Error("No active session found. Please login again.");
+            if (!session) throw new Error('No active session found. Please log in again.');
 
             const { nonce, issued_at: issuedAt } = await requestWalletNonce(address);
             const domain = window.location.host;
             const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am linking this wallet to my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
-
-            console.log("Requesting SIWE signature...");
             const signature = await signMessageAsync({ message });
-            console.log("Signature received:", signature.substring(0, 10) + "...");
 
-            console.log("Requesting wallet-login via fetch (Bypass Mode)...");
             const response = await fetch(`${supabaseUrl}/functions/v1/wallet-login`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${supabaseAnonKey}`,
-                    'apikey': supabaseAnonKey
+                    'apikey': supabaseAnonKey,
                 },
                 body: JSON.stringify({
                     address,
                     signature,
                     message,
                     siwe: true,
-                    user_token: session.access_token
-                })
+                    user_token: session.access_token,
+                }),
             });
 
             const responseData = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(responseData.message || responseData.error || `Server returned ${response.status}`);
+            if (!response.ok) {
+                throw new Error(responseData.message || responseData.error || `Server returned ${response.status}`);
+            }
 
-            console.log("Wallet linked successfully result:", responseData);
-            alert(responseData.message || 'Wallet linked successfully!');
+            showToast(responseData.message || 'Wallet linked successfully!', 'success');
             await fetchWallets();
-        } catch (error) {
-            console.error("Linking error:", error);
-            alert(error.message || "Failed to link wallet. Please try again.");
+        } catch (err) {
+            showToast(err.message || 'Failed to link wallet.', 'error');
         } finally {
             setLinkingLoading(false);
             setIsLinkingWallet(false);
         }
-    };
+    }, [address, user, userWallets, confirm, removeWallet, requestWalletNonce, signMessageAsync, fetchWallets, showToast]);
+
+    useEffect(() => {
+        if (isLinkingWallet && isConnected && address) {
+            handleLinkWallet();
+        }
+    }, [isLinkingWallet, isConnected, address, handleLinkWallet]);
 
     const startWalletLink = () => {
         if (linkingLoading) return;
         setIsLinkingWallet(true);
-
         if (!isConnected) {
             openConnectModal?.();
         }
     };
 
     const getWalletButtonText = () => {
-        if (linkingLoading) return "Linking...";
-        if (!isConnected) return "Connect & Link";
-        
-        const isLinked = userWallets.some(w => w.wallet_address.toLowerCase() === address.toLowerCase());
-        if (isLinked) return "Connected";
-        
-        if (userWallets.length > 0) return "Replace Wallet";
-        return "Link Wallet";
+        if (linkingLoading) return 'Linking...';
+        if (!isConnected) return 'Connect & Link';
+        const isLinked = userWallets.some((w) => w.wallet_address.toLowerCase() === address.toLowerCase());
+        if (isLinked) return 'Connected';
+        if (userWallets.length > 0) return 'Replace Wallet';
+        return 'Link Wallet';
     };
 
-    const removeWallet = async (walletId, silent = false) => {
-        if (!silent && !confirm("Remove this wallet?")) return;
-        if (!silent) setLoading(true);
+    const handleUpdateEmail = async (e) => {
+        e.preventDefault();
+        const trimmed = emailInput.trim().toLowerCase();
+        if (!trimmed) {
+            showToast('Please enter a valid email address.', 'error');
+            return;
+        }
+        if (trimmed === user?.email?.toLowerCase()) {
+            showToast('That is already your current email.', 'info');
+            return;
+        }
+
+        setSaving(true);
         try {
-            const { error } = await supabase.from('wallets').delete().eq('id', walletId);
+            const { error } = await supabase.auth.updateUser(
+                { email: trimmed },
+                { emailRedirectTo: window.location.origin + '/app/settings' },
+            );
             if (error) throw error;
-            await fetchWallets();
+            showToast('Confirmation sent to your new email address.', 'success');
         } catch (err) {
-            if (!silent) alert('Error removing wallet: ' + err.message);
-            throw err;
+            showToast(err.message || 'Failed to update email.', 'error');
         } finally {
-            if (!silent) setLoading(false);
+            setSaving(false);
         }
     };
 
-    const fetchProfile = async () => {
+    const handleSaveNotifications = async (e) => {
+        e.preventDefault();
+        setSaving(true);
         try {
-            const { data } = await supabase
+            const { error } = await supabase.auth.updateUser({
+                data: { notification_prefs: notifPrefs },
+            });
+            if (error) throw error;
+            showToast('Notification preferences saved.', 'success');
+        } catch (err) {
+            showToast(err.message || 'Failed to save preferences.', 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleDeleteCv = async () => {
+        const ok = await confirm(
+            'This will remove your parsed CV experience and education data from your profile. You can re-upload a CV anytime.',
+            { title: 'Delete CV Data', confirmText: 'Delete CV Data', variant: 'error' },
+        );
+        if (!ok) return;
+
+        setSaving(true);
+        try {
+            const { data: profileRow } = await supabase
                 .from('profiles')
-                .select('*')
+                .select('custom_metrics')
                 .eq('id', user.id)
-                .single();
+                .maybeSingle();
 
-            if (data) {
-                setFormData({
-                    username: data.username || '',
-                    full_name: data.full_name || '',
-                    website: data.website || '',
-                    bio: data.bio || '',
-                    primary_skill: data.primary_skill || '',
-                    location: data.location || '',
-                    banner_url: data.banner_url || '',
-                    avatar_url: data.avatar_url || '',
-                    services: data.services || '',
-                    tvl: data.tvl || '',
-                    funding: data.funding || '',
-                    custom_metrics: data.custom_metrics || {},
-                    skills: Array.isArray(data.skills) ? data.skills.join(', ') : (data.skills || ''),
-                    experience: data.experience || [],
-                    social_links: data.social_links || {
-                        linkedin: '',
-                        twitter: '',
-                        telegram: '',
-                        discord: '',
-                        website: ''
-                    }
-                });
-            } else {
-                // Fallback
-                console.log("No profile found, using auth meta");
-                setFormData(prev => ({ ...prev, username: user.user_metadata?.username || '' }));
-            }
-        } catch (error) {
-            console.error('Error fetching profile:', error);
+            const nextMetrics = { ...(profileRow?.custom_metrics || {}) };
+            delete nextMetrics.education;
+
+            const { error } = await supabase
+                .from('profiles')
+                .update({
+                    experience: [],
+                    custom_metrics: nextMetrics,
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('id', user.id);
+
+            if (error) throw error;
+            showToast('CV data cleared from your profile.', 'success');
+        } catch (err) {
+            showToast(err.message || 'Could not clear CV data.', 'error');
+        } finally {
+            setSaving(false);
         }
     };
-    const fetchPendingConnections = async () => {
-        setFetchingConnections(true);
+
+    const handleDeleteAccount = async () => {
+        if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+            showToast('Type DELETE to confirm account deletion.', 'error');
+            return;
+        }
+
+        const ok = await confirm(
+            'This will remove your profile and linked wallets and sign you out. This action cannot be undone.',
+            { title: 'Confirm Account Deletion', confirmText: 'Delete Account', variant: 'error' },
+        );
+        if (!ok) return;
+
+        setSaving(true);
         try {
-            // Manual join since standard relationship join is failing due to schema cache/FK issues
-            const { data: followsData, error: followsError } = await supabase
-                .from('follows')
-                .select('id, follower_id')
-                .eq('following_id', user.id)
-                .eq('status', 'pending');
-
-            if (followsError) throw followsError;
-
-            if (followsData && followsData.length > 0) {
-                const followerIds = followsData.map(f => f.follower_id);
-                const { data: profilesData, error: profilesError } = await supabase
-                    .from('profiles')
-                    .select('id, username, avatar_url, full_name')
-                    .in('id', followerIds);
-
-                if (profilesError) {
-                    console.warn("Error fetching follower profiles:", profilesError);
-                    setPendingConnections(followsData.map(f => ({ ...f, profiles: null })));
-                } else {
-                    const profilesMap = profilesData.reduce((acc, p) => ({ ...acc, [p.id]: p }), {});
-                    const combinedData = followsData.map(f => ({
-                        ...f,
-                        profiles: profilesMap[f.follower_id] || null
-                    }));
-                    setPendingConnections(combinedData);
-                }
-            } else {
-                setPendingConnections([]);
-            }
-        } catch (error) {
-            console.error('Error fetching pending connections:', error);
+            await supabase.from('wallets').delete().eq('user_id', user.id);
+            await supabase.from('profiles').delete().eq('id', user.id);
+            localStorage.removeItem(`hp_onboarding_${user.id}`);
+            localStorage.removeItem(`hp_saved_jobs_${user.id}`);
+            await signOut();
+            showToast('Your profile data has been deleted and you have been signed out.', 'info');
+            navigate('/');
+        } catch (err) {
+            showToast(err.message || 'Could not delete account data.', 'error');
         } finally {
-            setFetchingConnections(false);
+            setSaving(false);
+        }
+    };
+
+    const handleUpdatePassword = async (e) => {
+        e.preventDefault();
+        if (passwordForm.password.length < 8) {
+            showToast('Password must be at least 8 characters.', 'error');
+            return;
+        }
+        if (passwordForm.password !== passwordForm.confirmPassword) {
+            showToast('Passwords do not match.', 'error');
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const { error } = await supabase.auth.updateUser({ password: passwordForm.password });
+            if (error) throw error;
+            setPasswordForm({ password: '', confirmPassword: '' });
+            showToast('Password updated successfully.', 'success');
+        } catch (err) {
+            showToast(err.message || 'Failed to update password.', 'error');
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleApproveConnection = async (followId, followerId) => {
         try {
-            const { error } = await supabase
-                .from('follows')
-                .update({ status: 'connected' })
-                .eq('id', followId);
-
+            const { error } = await supabase.from('follows').update({ status: 'connected' }).eq('id', followId);
             if (error) throw error;
-
-            const talentName = formData.username || user.user_metadata?.username;
-            // Notify follower
+            const myName = user?.user_metadata?.username || 'A member';
             await supabase.from('notifications').insert([{
                 user_id: followerId,
                 type: 'system',
-                content: `${talentName || 'A member'} approved your connection request!`,
-                link: talentName ? `/u/${talentName}` : '/app/profile'
+                content: `${myName} approved your connection request!`,
+                link: `/u/${myName}`,
             }]);
-
-            setPendingConnections(prev => prev.filter(c => c.id !== followId));
-            alert('Connection approved!');
-        } catch (error) {
-            console.error('Error approving connection:', error);
+            setPendingConnections((prev) => prev.filter((c) => c.id !== followId));
+            showToast('Connection approved!', 'success');
+        } catch {
+            showToast('Could not approve connection.', 'error');
         }
     };
 
     const handleDeclineConnection = async (followId) => {
         try {
-            const { error } = await supabase
-                .from('follows')
-                .delete()
-                .eq('id', followId);
-
+            const { error } = await supabase.from('follows').delete().eq('id', followId);
             if (error) throw error;
-            setPendingConnections(prev => prev.filter(c => c.id !== followId));
-            alert('Connection declined.');
-        } catch (error) {
-            console.error('Error declining connection:', error);
-        }
-    };
-
-    const handleAuthChange = (e) => {
-        setAuthData({ ...authData, [e.target.name]: e.target.value });
-    };
-
-    const handleSaveAuth = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        setAuthData(prev => ({ ...prev, message: '' }));
-        try {
-            const updates = {};
-            if (authData.email && authData.email !== user.email) updates.email = authData.email;
-            if (authData.password) updates.password = authData.password;
-
-            if (Object.keys(updates).length > 0) {
-                const { error } = await supabase.auth.updateUser(updates, {
-                    emailRedirectTo: window.location.origin + '/app/settings'
-                });
-                if (error) throw error;
-                setAuthData(prev => ({
-                    ...prev,
-                    password: '',
-                    message: updates.email ? 'Check your new email to confirm the change.' : 'Account credentials updated.'
-                }));
-            }
-        } catch (err) {
-            setAuthData(prev => ({ ...prev, message: 'Error: ' + err.message }));
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleChange = (e) => {
-        if (e.target.name.startsWith('social_')) {
-            const socialKey = e.target.name.replace('social_', '');
-            setFormData(prev => ({
-                ...prev,
-                social_links: {
-                    ...prev.social_links,
-                    [socialKey]: e.target.value
-                }
-            }));
-        } else {
-            setFormData({ ...formData, [e.target.name]: e.target.value });
-        }
-    };
-
-    const handleImageUpload = async (event, bucket, field) => {
-        try {
-            setUploading(true);
-            if (!event.target.files || event.target.files.length === 0) {
-                throw new Error('You must select an image to upload.');
-            }
-
-            const file = event.target.files[0];
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${user.id}/${Math.random()}.${fileExt}`;
-            const filePath = `${fileName}`;
-
-            let { error: uploadError } = await supabase.storage
-                .from(bucket)
-                .upload(filePath, file);
-
-            if (uploadError) throw uploadError;
-
-            const { data: { publicUrl } } = supabase.storage
-                .from(bucket)
-                .getPublicUrl(filePath);
-
-            setFormData(prev => ({ ...prev, [field]: publicUrl }));
-
-            // Auto-save the image URL to the database immediately
-            const updates = {
-                id: user.id,
-                [field]: publicUrl,
-                updated_at: new Date(),
-            };
-            const { error: dbError } = await supabase.from('profiles').upsert(updates);
-            if (dbError) throw dbError;
-
-            // Update Auth Metadata if it's the avatar or banner
-            // Note: Supabase Auth metadata is separate from the profiles table
-            if (field === 'avatar_url' || field === 'banner_url') {
-                await supabase.auth.updateUser({
-                    data: { [field]: publicUrl }
-                });
-            }
-
-            alert('Upload successful! Saved to profile.');
-        } catch (error) {
-            console.error('Upload error:', error);
-            alert('Error uploading image: ' + error.message);
-        } finally {
-            setUploading(false);
-        }
-    };
-
-    // Experience Handlers
-    const handleAddExperience = () => {
-        setFormData(prev => ({
-            ...prev,
-            experience: [...prev.experience, { title: '', company: '', duration: '', description: '' }]
-        }));
-    };
-
-    const handleExperienceChange = (index, field, value) => {
-        const newExp = [...formData.experience];
-        newExp[index][field] = value;
-        setFormData(prev => ({ ...prev, experience: newExp }));
-    };
-
-    const handleRemoveExperience = (index) => {
-        const newExp = [...formData.experience];
-        newExp.splice(index, 1);
-        setFormData(prev => ({ ...prev, experience: newExp }));
-    };
-
-    const handleSave = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-
-        try {
-            // Update Auth Metadata (fast UI reflection)
-            const { error: authError } = await supabase.auth.updateUser({
-                data: {
-                    username: formData.username,
-                    full_name: formData.full_name,
-                    website: formData.website,
-                    bio: formData.bio,
-                    location: formData.location
-                }
-            });
-            if (authError) throw authError;
-
-            // Prepare DB Updates
-            const updates = {
-                id: user.id,
-                username: formData.username,
-                full_name: formData.full_name,
-                website: formData.website,
-                bio: formData.bio,
-                primary_skill: formData.primary_skill,
-                banner_url: formData.banner_url,
-                avatar_url: formData.avatar_url,
-                // Handle JSONB metrics
-                tvl: formData.tvl,
-                funding: formData.funding,
-                location: formData.location,
-                custom_metrics: {},
-                social_links: formData.social_links,
-                services: formData.services,
-                role: role, // Ensure this is saved
-                skills: isProject ? null : formData.skills.split(',').map(s => s.trim()).filter(Boolean),
-                experience: isProject ? null : formData.experience,
-                updated_at: new Date(),
-            };
-
-            const { error: dbError } = await supabase.from('profiles').upsert(updates);
-            if (dbError) throw dbError;
-
-            alert('Profile updated successfully!');
-        } catch (error) {
-            console.error('Error updating:', error);
-            alert('Error updating profile: ' + error.message);
-        } finally {
-            setLoading(false);
+            setPendingConnections((prev) => prev.filter((c) => c.id !== followId));
+            showToast('Connection declined.', 'info');
+        } catch {
+            showToast('Could not decline connection.', 'error');
         }
     };
 
     return (
-        <div className="settings-page">
-            <div className="settings-container">
-                <div className="settings-header">
-                    <h1>{isProject ? 'Organization Settings' : 'Profile Settings'}</h1>
-                    <p>Manage your public identity and account details.</p>
+        <div className="hp-settings-page">
+            <header className="hp-settings-header">
+                <div>
+                    <h1>Settings</h1>
+                    <p>Manage your account, notification preferences, privacy controls, and security.</p>
                 </div>
+                <Button variant="outline" size="sm" onClick={() => navigate('/app/profile')}>
+                    <FaExternalLinkAlt size={11} /> Edit Public Profile
+                </Button>
+            </header>
 
-                <form onSubmit={handleSave} className="settings-grid">
-
-                    {/* Public Info Card */}
-                    <div className="settings-card">
-                        <div className="card-header">
-                            <h3>General Info</h3>
-                        </div>
-                        <div className="card-body">
-                            <div className="form-group">
-                                <label>Username / Handle</label>
-                                <div className="input-icon">
-                                    <FaUser />
-                                    <input name="username" value={formData.username} onChange={handleChange} />
-                                </div>
-                            </div>
-
-                            <div className="form-row">
-                                <div className="form-group">
-                                    <label>{isProject ? 'Tagline / Industry' : 'Title / Role'}</label>
-                                    <input name="primary_skill" value={formData.primary_skill} onChange={handleChange} placeholder={isProject ? "e.g. DeFi Protocol" : "e.g. Solidity Dev"} />
-                                </div>
-                                <div className="form-group">
-                                    <label>Location</label>
-                                    <input name="location" value={formData.location} onChange={handleChange} placeholder="e.g. Remote, Berlin" />
-                                </div>
-                            </div>
-
-                            <div className="form-group">
-                                <label>{isProject ? 'About Project' : 'Bio'}</label>
-                                <textarea name="bio" rows="4" value={formData.bio} onChange={handleChange} />
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Socials & Links */}
-                    <div className="settings-card">
-                        <div className="card-header">
-                            <h3>Links & Assets</h3>
-                        </div>
-                        <div className="card-body">
-                            <div className="form-group">
-                                <label>Website</label>
-                                <div className="input-icon">
-                                    <FaGlobe />
-                                    <input name="website" value={formData.website} onChange={handleChange} placeholder="https://..." />
-                                </div>
-                            </div>
-
-                            {/* Social Links Sub-section */}
-                            <div className="form-row">
-                                <div className="form-group">
-                                    <label>LinkedIn</label>
-                                    <div className="input-icon">
-                                        <FaLinkedin />
-                                        <input name="social_linkedin" value={formData.social_links.linkedin} onChange={handleChange} placeholder="LinkedIn Profile URL" />
-                                    </div>
-                                </div>
-                                <div className="form-group">
-                                    <label>Twitter / X</label>
-                                    <div className="input-icon">
-                                        <FaTwitter />
-                                        <input name="social_twitter" value={formData.social_links.twitter} onChange={handleChange} placeholder="Twitter / X Handle" />
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="form-row">
-                                <div className="form-group">
-                                    <label>Telegram</label>
-                                    <div className="input-icon">
-                                        <FaTelegram />
-                                        <input name="social_telegram" value={formData.social_links.telegram} onChange={handleChange} placeholder="Telegram Handle" />
-                                    </div>
-                                </div>
-                                <div className="form-group">
-                                    <label>Discord</label>
-                                    <div className="input-icon">
-                                        <FaDiscord />
-                                        <input name="social_discord" value={formData.social_links.discord} onChange={handleChange} placeholder="Discord Invite URL" />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="form-group">
-                                <label>Banner Image {uploading && '(Uploading...)'}</label>
-                                <div className="input-icon">
-                                    <FaImage />
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        onChange={(e) => handleImageUpload(e, 'banners', 'banner_url')}
-                                        disabled={uploading}
-                                    />
-                                </div>
-                                {formData.banner_url && <small className="hint">Current: <a href={formData.banner_url} target="_blank">View Banner</a></small>}
-                            </div>
-
-                            <div className="form-group">
-                                <label>{isProject ? 'Logo' : 'Avatar'} {uploading && '(Uploading...)'}</label>
-                                <div className="input-icon">
-                                    <FaImage />
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        onChange={(e) => handleImageUpload(e, 'avatars', 'avatar_url')}
-                                        disabled={uploading}
-                                    />
-                                </div>
-                                {formData.avatar_url && <small className="hint">Current: <a href={formData.avatar_url} target="_blank">View Image</a></small>}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Connected Wallets Card */}
-                    <div className="settings-card">
-                        <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <h3>Connected Wallets</h3>
-                            <Button type="button" onClick={startWalletLink} size="sm" variant="outline" disabled={linkingLoading}>
-                                {linkingLoading ? <FaSpinner className="spin" style={{ marginRight: '8px' }} /> : <FaWallet style={{ marginRight: '8px' }} />}
-                                {getWalletButtonText()}
-                            </Button>
-                        </div>
-                        <div className="card-body">
-                            {userWallets.length === 0 ? (
-                                <p style={{ color: '#666', fontStyle: 'italic' }}>No wallets connected yet.</p>
-                            ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    {userWallets.map(w => (
-                                        <div key={w.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#1a1a1a', padding: '12px 16px', borderRadius: '8px', border: '1px solid #333' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                                <FaWallet color="#aaa" />
-                                                <span style={{ fontFamily: 'monospace', color: '#fff', fontSize: '0.95rem' }}>
-                                                    {w.wallet_address.substring(0, 6)}...{w.wallet_address.substring(38)}
-                                                </span>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => removeWallet(w.id)}
-                                                style={{ color: '#ff4444', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.9rem', textDecoration: 'underline' }}
-                                            >
-                                                Remove
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Role Specifics */}
-                    {isProject && (
-                        <div className="settings-card">
-                            <div className="card-header">
-                                <h3>Project Metrics</h3>
-                            </div>
-                            <div className="card-body">
-                                <div className="form-row">
-                                    <div className="form-group">
-                                        <label>TVL (Total Value Locked)</label>
-                                        <div className="input-icon">
-                                            <FaCoins />
-                                            <input name="tvl" value={formData.tvl} onChange={handleChange} placeholder="$10M" />
-                                        </div>
-                                        <small className="hint">Leave empty to hide.</small>
-                                    </div>
-                                    <div className="form-group">
-                                        <label>Fundraising Round</label>
-                                        <div className="input-icon">
-                                            <FaRocket />
-                                            <input name="funding" value={formData.funding} onChange={handleChange} placeholder="Series A" />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Services Offered</label>
-                                    <textarea name="services" rows="2" value={formData.services} onChange={handleChange} placeholder="e.g. Smart Contract Audit, Marketing, Advisory..." />
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Talent Specifics: Skills & Experience */}
-                    {!isProject && (
-                        <>
-                            <div className="settings-card">
-                                <div className="card-header">
-                                    <h3>Skills & Expertise</h3>
-                                </div>
-                                <div className="card-body">
-                                    <div className="form-group">
-                                        <label>Skills (Comma separated)</label>
-                                        <textarea
-                                            name="skills"
-                                            rows="2"
-                                            value={formData.skills}
-                                            onChange={handleChange}
-                                            placeholder="e.g. React, Solidity, UI Design, Community Management"
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="settings-card">
-                                <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <h3>Work Experience</h3>
-                                    <Button type="button" onClick={handleAddExperience} size="sm" variant="outline">+ Add</Button>
-                                </div>
-                                <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                                    {formData.experience.map((exp, index) => (
-                                        <div key={index} className="experience-item" style={{ background: '#1a1a1a', padding: '1rem', borderRadius: '8px', border: '1px solid #333' }}>
-                                            <div className="form-row">
-                                                <div className="form-group">
-                                                    <label>Job Title</label>
-                                                    <input
-                                                        value={exp.title}
-                                                        onChange={(e) => handleExperienceChange(index, 'title', e.target.value)}
-                                                        placeholder="e.g. Senior Frontend Dev"
-                                                    />
-                                                </div>
-                                                <div className="form-group">
-                                                    <label>Company</label>
-                                                    <input
-                                                        value={exp.company}
-                                                        onChange={(e) => handleExperienceChange(index, 'company', e.target.value)}
-                                                        placeholder="e.g. Acme DAO"
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div className="form-group">
-                                                <label>Duration</label>
-                                                <input
-                                                    value={exp.duration}
-                                                    onChange={(e) => handleExperienceChange(index, 'duration', e.target.value)}
-                                                    placeholder="e.g. 2023 - Present"
-                                                />
-                                            </div>
-                                            <div className="form-group">
-                                                <label>Description</label>
-                                                <textarea
-                                                    rows="2"
-                                                    value={exp.description}
-                                                    onChange={(e) => handleExperienceChange(index, 'description', e.target.value)}
-                                                    placeholder="Briefly describe your role and achievements..."
-                                                />
-                                            </div>
-                                            <div style={{ textAlign: 'right', marginTop: '0.5rem' }}>
-                                                <button type="button" onClick={() => handleRemoveExperience(index)} style={{ color: '#ff4444', fontSize: '0.9rem', textDecoration: 'underline' }}>Remove</button>
-                                            </div>
-                                        </div>
-                                    ))}
-                                    {formData.experience.length === 0 && <p style={{ color: '#666', fontStyle: 'italic' }}>No experience added yet.</p>}
-                                </div>
-                            </div>
-                        </>
-                    )}
-
-                    {/* Connections Section (Only for Talents) */}
-                    {!isProject && (
-                        <div className="settings-card">
-                            <div className="card-header">
-                                <h3>Pending Connect Requests</h3>
-                            </div>
-                            <div className="card-body">
-                                {fetchingConnections ? (
-                                    <p>Loading requests...</p>
-                                ) : pendingConnections.length > 0 ? (
-                                    <div className="connections-list">
-                                        {pendingConnections.map(conn => (
-                                            <div key={conn.id} className="connection-item">
-                                                <div className="connection-user">
-                                                    <div className="avatar-mini">
-                                                        {conn.profiles?.avatar_url ? (
-                                                            <img src={conn.profiles.avatar_url} alt="" />
-                                                        ) : (
-                                                            <FaUser />
-                                                        )}
-                                                    </div>
-                                                    <div className="user-info">
-                                                        <p className="username">{conn.profiles?.username}</p>
-                                                        <p className="fullname">{conn.profiles?.full_name}</p>
-                                                    </div>
-                                                </div>
-                                                <div className="connection-actions">
-                                                    <Button
-                                                        type="button"
-                                                        variant="primary"
-                                                        size="sm"
-                                                        onClick={() => handleApproveConnection(conn.id, conn.follower_id)}
-                                                    >
-                                                        <FaUserCheck /> Approve
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        onClick={() => handleDeclineConnection(conn.id)}
-                                                    >
-                                                        <FaUserTimes /> Decline
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <p className="empty-state">No pending requests.</p>
-                                )}
-                            </div>
-                        </div>
-                    )}
-
-                    <div className="form-actions">
-                        <Button type="submit" variant="glow" disabled={loading} size="lg">
-                            {loading ? 'Saving...' : 'Save Changes'}
-                        </Button>
-                    </div>
-
-                </form>
-
-                {/* Account Security Card - Separate Form */}
-                <form onSubmit={handleSaveAuth} className="settings-card" style={{ marginTop: '2rem' }}>
-                    <div className="card-header">
-                        <h3>Account & Security</h3>
-                    </div>
-                    <div className="card-body">
-                        <p style={{ color: '#aaa', fontSize: '0.9rem', marginBottom: '1rem' }}>
-                            Add an email and password to secure your account, especially if you signed up with a Web3 wallet.
-                        </p>
-
-                        <div className="form-row">
-                            <div className="form-group">
-                                <label>Email Address</label>
-                                <input
-                                    type="email"
-                                    name="email"
-                                    value={authData.email}
-                                    onChange={handleAuthChange}
-                                    placeholder="you@example.com"
-                                />
-                            </div>
-                            <div className="form-group">
-                                <label>New Password</label>
-                                <input
-                                    type="password"
-                                    name="password"
-                                    value={authData.password}
-                                    onChange={handleAuthChange}
-                                    placeholder="Leave blank to keep unchanged"
-                                    minLength="6"
-                                />
-                            </div>
-                        </div>
-
-                        {authData.message && (
-                            <div style={{ marginBottom: '1rem', padding: '10px', borderRadius: '8px', background: authData.message.startsWith('Error') ? 'rgba(231, 76, 60, 0.1)' : 'rgba(74, 222, 128, 0.1)', color: authData.message.startsWith('Error') ? '#e74c3c' : '#4ade80', fontSize: '0.9rem' }}>
-                                {authData.message}
-                            </div>
-                        )}
-
-                        <div className="form-actions">
-                            <Button type="submit" variant="outline" disabled={loading}>
-                                {loading ? 'Updating...' : 'Update Credentials'}
-                            </Button>
-                        </div>
-                    </div>
-                </form>
+            <div className="hp-settings-tabs">
+                <Tabs
+                    activeTab={activeTab}
+                    onChange={setActiveTab}
+                    tabs={[
+                        { id: 'account', label: 'Account', icon: <FaUser size={12} /> },
+                        { id: 'notifications', label: 'Notifications', icon: <FaBell size={12} /> },
+                        { id: 'privacy', label: 'Privacy', icon: <FaShieldAlt size={12} /> },
+                        { id: 'security', label: 'Security', icon: <FaLock size={12} /> },
+                    ]}
+                />
             </div>
 
+            {/* ACCOUNT TAB */}
+            {activeTab === 'account' && (
+                <div className="hp-settings-stack">
+                    <Card
+                        title="Email Address"
+                        subtitle={
+                            user?.email?.endsWith('@wallet.local')
+                                ? 'Add a real email to enable 6-digit email login and account recovery.'
+                                : 'Used for 6-digit login codes and notifications.'
+                        }
+                        interactive={false}
+                    >
+                        <form onSubmit={handleUpdateEmail} className="hp-settings-form">
+                            <Input
+                                label="Email"
+                                type="email"
+                                icon={<FaEnvelope />}
+                                value={emailInput}
+                                onChange={(e) => setEmailInput(e.target.value)}
+                                placeholder="you@example.com"
+                            />
+                            <div className="hp-form-footer">
+                                <Button type="submit" variant="primary" size="sm" disabled={saving}>
+                                    {saving ? 'Updating...' : 'Save Email'}
+                                </Button>
+                            </div>
+                        </form>
+                    </Card>
+
+                    <Card
+                        title="Wallet Address"
+                        subtitle="Link an EVM wallet for one-click Web3 sign-in."
+                        interactive={false}
+                        action={
+                            <Button variant="secondary" size="sm" onClick={startWalletLink} disabled={linkingLoading}>
+                                {linkingLoading ? <FaSpinner className="spin" /> : <FaWallet />}
+                                {getWalletButtonText()}
+                            </Button>
+                        }
+                    >
+                        {userWallets.length === 0 ? (
+                            <p className="hp-muted">No wallet linked yet.</p>
+                        ) : (
+                            <div className="hp-wallet-list">
+                                {userWallets.map((w) => (
+                                    <div key={w.id} className="hp-wallet-row">
+                                        <div className="hp-wallet-addr">
+                                            <FaWallet color="var(--color-primary)" />
+                                            <code>{w.wallet_address}</code>
+                                            <Badge variant="success">Linked</Badge>
+                                        </div>
+                                        <Button variant="danger" size="sm" onClick={() => removeWallet(w.id)}>
+                                            <FaTrash size={11} /> Remove
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </Card>
+
+                    {!isProject && pendingConnections.length > 0 && (
+                        <Card
+                            title="Pending Connection Requests"
+                            interactive={false}
+                            action={<Badge variant="orange">{pendingConnections.length}</Badge>}
+                        >
+                            <div className="hp-wallet-list">
+                                {pendingConnections.map((conn) => (
+                                    <div key={conn.id} className="hp-wallet-row">
+                                        <div className="hp-wallet-addr">
+                                            <FaUser />
+                                            <span>{conn.profiles?.username || 'Member'}</span>
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '8px' }}>
+                                            <Button variant="primary" size="sm" onClick={() => handleApproveConnection(conn.id, conn.follower_id)}>
+                                                <FaUserCheck /> Approve
+                                            </Button>
+                                            <Button variant="outline" size="sm" onClick={() => handleDeclineConnection(conn.id)}>
+                                                <FaUserTimes /> Decline
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </Card>
+                    )}
+                </div>
+            )}
+
+            {/* NOTIFICATIONS TAB */}
+            {activeTab === 'notifications' && (
+                <Card
+                    title="Notification Preferences"
+                    subtitle="Choose how Hiring Plug keeps you updated."
+                    interactive={false}
+                >
+                    <form onSubmit={handleSaveNotifications} className="hp-settings-stack">
+                        <label className="hp-toggle-row">
+                            <div>
+                                <strong>Direct Message Emails</strong>
+                                <span>Receive an email when someone sends you a new message.</span>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={notifPrefs.email_messages}
+                                onChange={(e) => setNotifPrefs({ ...notifPrefs, email_messages: e.target.checked })}
+                            />
+                        </label>
+
+                        <label className="hp-toggle-row">
+                            <div>
+                                <strong>Application Updates</strong>
+                                <span>Get notified about new applicants or application status changes.</span>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={notifPrefs.email_applications}
+                                onChange={(e) => setNotifPrefs({ ...notifPrefs, email_applications: e.target.checked })}
+                            />
+                        </label>
+
+                        <label className="hp-toggle-row">
+                            <div>
+                                <strong>In-App Sound Alerts</strong>
+                                <span>Play a subtle chime when new notifications arrive.</span>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={notifPrefs.in_app_sounds}
+                                onChange={(e) => setNotifPrefs({ ...notifPrefs, in_app_sounds: e.target.checked })}
+                            />
+                        </label>
+
+                        <div className="hp-form-footer">
+                            <Button type="submit" variant="primary" size="sm" disabled={saving}>
+                                {saving ? 'Saving...' : 'Save Preferences'}
+                            </Button>
+                        </div>
+                    </form>
+                </Card>
+            )}
+
+            {/* PRIVACY TAB */}
+            {activeTab === 'privacy' && (
+                <div className="hp-settings-stack">
+                    <Card
+                        title="CV & Resume Data"
+                        subtitle="Remove parsed work experience and education imported from your CV."
+                        interactive={false}
+                    >
+                        <div className="hp-privacy-row">
+                            <div className="hp-privacy-copy">
+                                <FaFileAlt className="hp-privacy-ic" />
+                                <span>Clears your imported experience and education entries from your profile.</span>
+                            </div>
+                            <Button variant="outline" size="sm" onClick={handleDeleteCv} disabled={saving}>
+                                <FaTrash size={11} /> Delete CV
+                            </Button>
+                        </div>
+                    </Card>
+
+                    <Card
+                        title="Delete Account"
+                        subtitle="Permanently remove your profile data and sign out."
+                        interactive={false}
+                        style={{ borderColor: 'var(--color-danger)' }}
+                    >
+                        <div className="hp-danger-box">
+                            <div className="hp-danger-warn">
+                                <FaExclamationTriangle />
+                                <span>Type <strong>DELETE</strong> below to confirm removing your profile and linked wallets.</span>
+                            </div>
+                            <div className="hp-danger-actions">
+                                <Input
+                                    value={deleteConfirmText}
+                                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                                    placeholder="Type DELETE"
+                                />
+                                <Button
+                                    variant="danger"
+                                    size="md"
+                                    disabled={saving || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                                    onClick={handleDeleteAccount}
+                                >
+                                    <FaTrash size={12} /> Delete Account
+                                </Button>
+                            </div>
+                        </div>
+                    </Card>
+                </div>
+            )}
+
+            {/* SECURITY TAB */}
+            {activeTab === 'security' && (
+                <div className="hp-settings-stack">
+                    <Card
+                        title="Password"
+                        subtitle="Set or update your account password (minimum 8 characters)."
+                        interactive={false}
+                    >
+                        <form onSubmit={handleUpdatePassword} className="hp-settings-form">
+                            <div className="hp-security-grid">
+                                <Input
+                                    label="New Password"
+                                    type="password"
+                                    icon={<FaLock />}
+                                    value={passwordForm.password}
+                                    onChange={(e) => setPasswordForm({ ...passwordForm, password: e.target.value })}
+                                    placeholder="••••••••"
+                                />
+                                <Input
+                                    label="Confirm Password"
+                                    type="password"
+                                    icon={<FaLock />}
+                                    value={passwordForm.confirmPassword}
+                                    onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
+                                    placeholder="••••••••"
+                                />
+                            </div>
+                            <div className="hp-form-footer">
+                                <Button type="submit" variant="primary" size="sm" disabled={saving}>
+                                    {saving ? 'Updating...' : 'Update Password'}
+                                </Button>
+                            </div>
+                        </form>
+                    </Card>
+
+                    <Card
+                        title="Active Session"
+                        subtitle="Review your current authentication session."
+                        interactive={false}
+                        action={
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={async () => {
+                                    await signOut();
+                                    navigate('/');
+                                }}
+                            >
+                                <FaSignOutAlt /> Sign Out
+                            </Button>
+                        }
+                    >
+                        <div className="hp-session-info">
+                            <div><span>Signed in as:</span> <strong>{user?.email || 'Wallet user'}</strong></div>
+                            <div><span>Role:</span> <Badge variant="orange">{role}</Badge></div>
+                        </div>
+                    </Card>
+                </div>
+            )}
+
             <style>{`
-                .settings-page { max-width: 900px; margin: 0 auto; padding-bottom: 4rem; }
-                .settings-header { margin-bottom: 2rem; }
-                .settings-header h1 { font-size: 2rem; margin: 0 0 0.5rem 0; }
-                .settings-header p { color: #888; }
-
-                .settings-grid { display: flex; flex-direction: column; gap: 2rem; }
-
-                .settings-card {
-                    background: #111;
-                    border: 1px solid #222;
-                    border-radius: 12px;
-                    overflow: hidden;
+                .hp-settings-page {
+                    max-width: 920px;
+                    margin: 0 auto;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-5);
+                    padding-bottom: var(--space-8);
                 }
-                .card-header { padding: 1rem 1.5rem; border-bottom: 1px solid #222; background: #161616; }
-                .card-header h3 { margin: 0; font-size: 1.1rem; }
-                .card-body { padding: 1.5rem; }
-
-                .form-group { margin-bottom: 1.5rem; }
-                .form-group label { display: block; margin-bottom: 0.5rem; color: #ccc; font-size: 0.9rem; font-weight: 500; }
-                .form-row { display: flex; gap: 1.5rem; }
-                .form-row .form-group { flex: 1; }
-
-                input, textarea {
-                    width: 100%; background: #0a0a0a; border: 1px solid #333; padding: 12px; border-radius: 8px; color: white; transition: border-color 0.2s;
+                .hp-settings-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-end;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
                 }
-                input:focus, textarea:focus { outline: none; border-color: var(--primary-orange); }
-
-                .input-icon { position: relative; }
-                .input-icon svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #666; }
-                .input-icon input { padding-left: 42px; }
-
-                .hint { display: block; margin-top: 5px; color: #666; font-size: 0.8rem; }
-                .form-actions { display: flex; justify-content: flex-end; }
-
-                @media(max-width: 600px) { .form-row { flex-direction: column; gap: 0; } }
-
-                /* Connections Styles */
-                .connections-list { display: flex; flex-direction: column; gap: 1rem; }
-                .connection-item { 
-                    display: flex; justify-content: space-between; align-items: center; 
-                    background: #1a1a1a; padding: 1rem; border-radius: 8px; border: 1px solid #333;
+                .hp-settings-header h1 {
+                    margin: 0;
+                    font-size: var(--text-2xl);
+                    color: var(--color-text);
                 }
-                .connection-user { display: flex; align-items: center; gap: 12px; }
-                .avatar-mini { 
-                    width: 32px; height: 32px; border-radius: 50%; overflow: hidden; background: #222;
-                    display: flex; align-items: center; justify-content: center; font-size: 0.8rem;
+                .hp-settings-header p {
+                    margin: var(--space-1) 0 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
                 }
-                .avatar-mini img { width: 100%; height: 100%; object-fit: cover; }
-                .user-info .username { font-weight: 600; font-size: 0.95rem; margin: 0; }
-                .user-info .fullname { font-size: 0.8rem; color: #666; margin: 0; }
-                .connection-actions { display: flex; gap: 8px; }
-                .empty-state { color: #666; font-style: italic; }
+                .hp-settings-tabs {
+                    display: flex;
+                }
+                .hp-settings-stack {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-settings-form {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-form-footer {
+                    display: flex;
+                    justify-content: flex-end;
+                }
+                .hp-muted {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-subtle);
+                }
+
+                .hp-wallet-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-wallet-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                    padding: var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                }
+                .hp-wallet-addr {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
+                    min-width: 0;
+                }
+                .hp-wallet-addr code {
+                    font-size: var(--text-xs);
+                    color: var(--color-text);
+                    word-break: break-all;
+                }
+
+                .hp-toggle-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-4);
+                    padding: var(--space-3) var(--space-4);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                    cursor: pointer;
+                }
+                .hp-toggle-row > div {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                }
+                .hp-toggle-row strong {
+                    font-size: var(--text-sm);
+                    color: var(--color-text);
+                }
+                .hp-toggle-row span {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
+                .hp-toggle-row input[type="checkbox"] {
+                    width: 18px;
+                    height: 18px;
+                    accent-color: var(--color-primary);
+                    flex-shrink: 0;
+                }
+
+                .hp-privacy-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                }
+                .hp-privacy-copy {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-privacy-ic { color: var(--color-primary); flex-shrink: 0; }
+
+                .hp-danger-box {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-danger-warn {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    color: var(--color-danger);
+                    font-size: var(--text-sm);
+                }
+                .hp-danger-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                }
+                .hp-danger-actions > div { flex: 1; min-width: 200px; }
+
+                .hp-security-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-4);
+                }
+                .hp-session-info {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-session-info strong { color: var(--color-text); }
+
+                @media (max-width: 640px) {
+                    .hp-security-grid { grid-template-columns: 1fr; }
+                }
             `}</style>
         </div>
     );

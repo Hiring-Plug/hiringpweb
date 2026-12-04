@@ -1,26 +1,64 @@
-
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
-import { FaFileAlt, FaUser, FaBuilding, FaCheck, FaTimes, FaClock, FaChevronRight, FaAddressCard, FaComments, FaFilePdf } from 'react-icons/fa';
+import { useToast } from '../../context/useToast';
+import Button from '../../components/Button';
+import Badge from '../../components/Badge';
+import Tabs from '../../components/Tabs';
+import EmptyState from '../../components/EmptyState';
+import Skeleton from '../../components/Skeleton';
+import {
+    FaUser,
+    FaBuilding,
+    FaCheck,
+    FaTimes,
+    FaClock,
+    FaComments,
+    FaFilePdf,
+    FaBriefcase,
+    FaCalendarAlt,
+    FaArrowRight,
+    FaStar,
+} from 'react-icons/fa';
+
+function normalizeStatus(status) {
+    const s = (status || 'pending').toLowerCase();
+    if (s === 'interview' || s === 'reviewed' || s === 'shortlisted') return 'shortlisted';
+    if (s === 'rejected' || s === 'declined') return 'rejected';
+    if (s === 'hired' || s === 'accepted') return 'hired';
+    return 'pending';
+}
+
+const STATUS_META = {
+    pending: { label: 'Pending', variant: 'warning', icon: <FaClock size={11} /> },
+    shortlisted: { label: 'Shortlisted', variant: 'orange', icon: <FaStar size={11} /> },
+    rejected: { label: 'Rejected', variant: 'danger', icon: <FaTimes size={11} /> },
+    hired: { label: 'Hired', variant: 'success', icon: <FaCheck size={11} /> },
+};
 
 const Applications = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
+    const { showToast } = useToast();
+
     const [applications, setApplications] = useState([]);
     const [loading, setLoading] = useState(true);
-    const role = user?.user_metadata?.role || 'talent';
+    const [activeTab, setActiveTab] = useState('all'); // 'all' | 'pending' | 'shortlisted' | 'rejected' | 'hired'
+    const [selectedApp, setSelectedApp] = useState(null);
+    const [chatLoadingId, setChatLoadingId] = useState(null);
 
-    useEffect(() => {
-        if (user) fetchApplications();
-    }, [user]);
+    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+    const isProject = role === 'project';
 
-    const fetchApplications = async () => {
+    const fetchApplications = useCallback(async () => {
+        if (!user?.id || !supabase) {
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
-            if (role === 'talent') {
-                // Get my applications
+            if (!isProject) {
                 const { data: appsData, error: appsError } = await supabase
                     .from('applications')
                     .select('*')
@@ -30,36 +68,30 @@ const Applications = () => {
                 if (appsError) throw appsError;
 
                 if (appsData && appsData.length > 0) {
-                    // 1. Get Job Details
-                    const jobIds = appsData.map(a => a.job_id);
-                    const { data: jobsData } = await supabase
-                        .from('jobs')
-                        .select('id, title, logo_url')
-                        .in('id', jobIds);
+                    const jobIds = appsData.map((a) => a.job_id).filter(Boolean);
+                    const projectIds = appsData.map((a) => a.project_id).filter(Boolean);
 
-                    // 2. Get Project Profiles directly via project_id from applications
-                    const projectIds = appsData.map(a => a.project_id).filter(Boolean);
-                    const { data: profilesData } = await supabase
-                        .from('profiles')
-                        .select('id, username, avatar_url, primary_skill')
-                        .in('id', projectIds);
+                    const [{ data: jobsData }, { data: profilesData }] = await Promise.all([
+                        jobIds.length > 0
+                            ? supabase.from('jobs').select('id, title, logo_url, company').in('id', jobIds)
+                            : Promise.resolve({ data: [] }),
+                        projectIds.length > 0
+                            ? supabase.from('profiles').select('id, username, avatar_url, primary_skill').in('id', projectIds)
+                            : Promise.resolve({ data: [] }),
+                    ]);
 
-                    // 3. Map Data
-                    const formatted = appsData.map(app => {
-                        const job = jobsData?.find(j => j.id === app.job_id);
-                        const company = profilesData?.find(p => p.id === app.project_id);
+                    const formatted = appsData.map((app) => {
+                        const job = jobsData?.find((j) => j.id === app.job_id);
+                        const company = profilesData?.find((p) => p.id === app.project_id);
 
                         return {
                             ...app,
-                            jobs: {
-                                title: app.job_title || job?.title || 'Unknown Job', // Prioritize explicit title
-                                logo_url: job?.logo_url,
-                                company: {
-                                    username: company?.username || 'Hiring Project',
-                                    tagline: company?.primary_skill || 'Web3 Core',
-                                    avatar_url: company?.avatar_url
-                                }
-                            }
+                            normalizedStatus: normalizeStatus(app.status),
+                            jobTitle: app.job_title || job?.title || 'Open Role',
+                            companyName: job?.company || company?.username || 'Hiring Project',
+                            companyTagline: company?.primary_skill || 'Web3 Team',
+                            entityAvatar: job?.logo_url || company?.avatar_url || null,
+                            chatTargetId: app.project_id || null,
                         };
                     });
                     setApplications(formatted);
@@ -67,7 +99,6 @@ const Applications = () => {
                     setApplications([]);
                 }
             } else {
-                // EMPLOYER: Get applications for MY project_id directly
                 const { data: apps, error } = await supabase
                     .from('applications')
                     .select('*, profiles:applicant_id(username, avatar_url, primary_skill, bio), jobs:job_id(title)')
@@ -76,29 +107,36 @@ const Applications = () => {
 
                 if (error) throw error;
 
-                // Format data with fallbacks
-                const formatted = apps.map(app => {
+                const formatted = (apps || []).map((app) => {
                     const profile = app.profiles || {
-                        username: 'New Applicant',
+                        username: 'Applicant',
                         primary_skill: 'Candidate',
-                        bio: 'No profile set up yet.'
+                        bio: 'No profile summary yet.',
                     };
-
                     return {
                         ...app,
-                        job_title: app.job_title || app.jobs?.title || 'Unknown Job', // Prioritize explicit record
-                        profiles: profile
+                        normalizedStatus: normalizeStatus(app.status),
+                        jobTitle: app.job_title || app.jobs?.title || 'Open Role',
+                        companyName: profile.username || 'Applicant',
+                        companyTagline: profile.primary_skill || 'Candidate',
+                        entityAvatar: profile.avatar_url || null,
+                        chatTargetId: app.applicant_id || null,
+                        profiles: profile,
                     };
                 });
                 setApplications(formatted);
             }
-
         } catch (error) {
             console.error('Error fetching applications:', error);
+            showToast('Could not load applications.', 'error');
         } finally {
             setLoading(false);
         }
-    };
+    }, [user?.id, isProject, showToast]);
+
+    useEffect(() => {
+        fetchApplications();
+    }, [fetchApplications]);
 
     const handleUpdateStatus = async (appId, newStatus) => {
         try {
@@ -109,27 +147,40 @@ const Applications = () => {
 
             if (error) throw error;
 
-            // Optimistic update
-            setApplications(prev => prev.map(app =>
-                app.id === appId ? { ...app, status: newStatus } : app
-            ));
+            const normalized = normalizeStatus(newStatus);
+            setApplications((prev) =>
+                prev.map((app) =>
+                    app.id === appId ? { ...app, status: newStatus, normalizedStatus: normalized } : app,
+                ),
+            );
+            setSelectedApp((prev) =>
+                prev && prev.id === appId
+                    ? { ...prev, status: newStatus, normalizedStatus: normalized }
+                    : prev,
+            );
+            showToast(`Status updated to ${STATUS_META[normalized]?.label || newStatus}.`, 'success');
         } catch (error) {
             console.error('Error updating status:', error);
-            alert('Failed to update status. Please try again.');
+            showToast('Failed to update status. Please try again.', 'error');
         }
     };
 
-    const handleStartChat = async (applicantId) => {
-        try {
-            // 1. Find the application for this candidate to get the cover letter
-            const app = applications.find(a => a.applicant_id === applicantId);
-            const coverLetter = app?.cover_letter || "Interested in this role.";
+    const handleStartChat = async (app, e) => {
+        if (e) e.stopPropagation();
+        const targetId = app.chatTargetId;
+        if (!targetId) {
+            showToast('Messaging is unavailable for this application.', 'info');
+            return;
+        }
 
-            // 2. Check if conversation already exists
+        setChatLoadingId(app.id);
+        try {
             const { data: existingConv } = await supabase
                 .from('conversations')
                 .select('id')
-                .or(`and(participant1_id.eq.${user.id},participant2_id.eq.${applicantId}),and(participant1_id.eq.${applicantId},participant2_id.eq.${user.id})`)
+                .or(
+                    `and(participant1_id.eq.${user.id},participant2_id.eq.${targetId}),and(participant1_id.eq.${targetId},participant2_id.eq.${user.id})`,
+                )
                 .maybeSingle();
 
             if (existingConv) {
@@ -137,295 +188,692 @@ const Applications = () => {
                 return;
             }
 
-            // 3. Create new conversation
+            const introMsg = isProject
+                ? `Hi! Following up on your application for ${app.jobTitle}.`
+                : `Hi! Following up on my application for ${app.jobTitle}.`;
+
             const { data: newConv, error: convError } = await supabase
                 .from('conversations')
                 .insert([{
                     participant1_id: user.id,
-                    participant2_id: applicantId,
-                    last_message: coverLetter,
-                    updated_at: new Date()
+                    participant2_id: targetId,
+                    last_message: introMsg,
+                    updated_at: new Date(),
                 }])
                 .select()
                 .maybeSingle();
 
             if (convError) throw convError;
 
-            // 4. Send initial message from the project owner (RLS requires sender_id === auth.uid())
             if (newConv) {
                 await supabase.from('messages').insert([{
                     conversation_id: newConv.id,
                     sender_id: user.id,
-                    receiver_id: applicantId,
-                    content: `Hi! Following up on your application (${coverLetter.slice(0, 140)}).`
+                    receiver_id: targetId,
+                    content: introMsg,
                 }]);
             }
 
             navigate('/app/messages', { state: { conversationId: newConv?.id } });
         } catch (error) {
             console.error('Error starting chat:', error);
-            alert('Failed to start conversation. Please try again.');
+            showToast('Failed to open conversation. Please try again.', 'error');
+        } finally {
+            setChatLoadingId(null);
         }
     };
 
-    const getStatusBadge = (status) => {
-        switch (status) {
-            case 'pending': return <span className="status-badge pending"><FaClock /> Pending</span>;
-            case 'interview': return <span className="status-badge interview"><FaUser /> Interview</span>;
-            case 'rejected': return <span className="status-badge rejected"><FaTimes /> Rejected</span>;
-            case 'hired': return <span className="status-badge hired"><FaCheck /> Hired</span>;
-            default: return <span className="status-badge">{status}</span>;
+    const counts = useMemo(() => {
+        return {
+            all: applications.length,
+            pending: applications.filter((a) => a.normalizedStatus === 'pending').length,
+            shortlisted: applications.filter((a) => a.normalizedStatus === 'shortlisted').length,
+            rejected: applications.filter((a) => a.normalizedStatus === 'rejected').length,
+            hired: applications.filter((a) => a.normalizedStatus === 'hired').length,
+        };
+    }, [applications]);
+
+    const filteredApps = useMemo(() => {
+        if (activeTab === 'all') return applications;
+        return applications.filter((a) => a.normalizedStatus === activeTab);
+    }, [applications, activeTab]);
+
+    const buildTimelineSteps = (app) => {
+        const st = app.normalizedStatus;
+        const appliedDate = new Date(app.created_at).toLocaleDateString();
+
+        if (st === 'rejected') {
+            return [
+                { label: 'Applied', sub: appliedDate, state: 'done' },
+                { label: 'Under Review', sub: 'Completed', state: 'done' },
+                { label: 'Decision', sub: 'Not selected', state: 'rejected' },
+            ];
         }
+
+        return [
+            { label: 'Applied', sub: appliedDate, state: 'done' },
+            {
+                label: 'Pending Review',
+                sub: st === 'pending' ? 'In queue' : 'Reviewed',
+                state: st === 'pending' ? 'active' : 'done',
+            },
+            {
+                label: 'Shortlisted',
+                sub: st === 'shortlisted' ? 'In progress' : st === 'hired' ? 'Passed' : 'Upcoming',
+                state: st === 'shortlisted' ? 'active' : st === 'hired' ? 'done' : 'upcoming',
+            },
+            {
+                label: 'Hired',
+                sub: st === 'hired' ? 'Offer accepted' : 'Final step',
+                state: st === 'hired' ? 'done' : 'upcoming',
+            },
+        ];
     };
 
     return (
-        <div className="apps-page-container">
-            <div className="page-header">
+        <div className="hp-apps-page">
+            {/* Header */}
+            <header className="hp-apps-header">
                 <div>
-                    <h1>{role === 'talent' ? 'My Applications' : 'Candidate Pipeline'}</h1>
-                    <p>{role === 'talent'
-                        ? 'Track the status of roles you have applied for.'
-                        : `You have ${applications.length} active candidates in your pipeline.`}
+                    <div className="hp-apps-title-row">
+                        <h1>{isProject ? 'Candidate Pipeline' : 'My Applications'}</h1>
+                        <Badge variant="orange">{applications.length} total</Badge>
+                    </div>
+                    <p>
+                        {isProject
+                            ? 'Review applicants, shortlist top talent, and message candidates directly.'
+                            : 'Track every application status, view your timeline, and message hiring teams.'}
                     </p>
                 </div>
+
+                {!isProject && (
+                    <Button variant="primary" onClick={() => navigate('/app/jobs')}>
+                        <FaBriefcase /> Find Work
+                    </Button>
+                )}
+            </header>
+
+            {/* Status Tabs */}
+            <div className="hp-apps-tabs-wrap">
+                <Tabs
+                    activeTab={activeTab}
+                    onChange={setActiveTab}
+                    tabs={[
+                        { id: 'all', label: 'All', count: counts.all },
+                        { id: 'pending', label: 'Pending', count: counts.pending },
+                        { id: 'shortlisted', label: 'Shortlisted', count: counts.shortlisted },
+                        { id: 'rejected', label: 'Rejected', count: counts.rejected },
+                        { id: 'hired', label: 'Hired', count: counts.hired },
+                    ]}
+                />
             </div>
 
-            <div className="pipeline-grid">
-                {loading ? (
-                    <div className="loading-state">Syncing pipeline data...</div>
-                ) : applications.length === 0 ? (
-                    <div className="empty-state-view">
-                        <FaAddressCard className="empty-icon" />
-                        <p>No applications found in this view.</p>
-                    </div>
-                ) : (
-                    applications.map(app => (
-                        <div key={app.id} className="refined-app-card">
-                            <div className="card-top">
-                                <div className="entity-info">
-                                    <div className="avatar-wrapper">
-                                        {role === 'talent' ? (
-                                            app.jobs?.logo_url || app.jobs?.company?.avatar_url ? (
-                                                <img src={app.jobs?.logo_url || app.jobs?.company?.avatar_url} alt="Logo" />
-                                            ) : <FaBuilding />
-                                        ) : (
-                                            app.profiles?.avatar_url ? (
-                                                <img src={app.profiles?.avatar_url} alt="Avatar" />
-                                            ) : <FaUser />
-                                        )}
-                                    </div>
-                                    <div className="details">
-                                        <h3>{role === 'talent' ? app.jobs?.title : app.profiles?.username}</h3>
-                                        <p className="subtitle">
-                                            {role === 'talent'
-                                                ? `${app.jobs?.company?.username} • ${app.jobs?.company?.tagline}`
-                                                : `${app.profiles?.primary_skill || 'Candidate'}`}
-                                        </p>
-                                    </div>
+            {/* Content */}
+            {loading ? (
+                <div className="hp-apps-grid">
+                    {[1, 2, 3, 4].map((i) => (
+                        <div key={i} className="hp-app-card-skeleton">
+                            <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                                <Skeleton width="44px" height="44px" />
+                                <div style={{ flex: 1 }}>
+                                    <Skeleton width="60%" height="1.1rem" style={{ marginBottom: '6px' }} />
+                                    <Skeleton width="40%" height="0.85rem" />
                                 </div>
-                                <div className="status-area">
-                                    {getStatusBadge(app.status)}
-                                </div>
+                                <Skeleton width="80px" height="24px" />
                             </div>
-
-                            <div className="card-bottom">
-                                <div className="preview-content">
-                                    {role === 'talent' ? (
-                                        <div className="app-snippet">
-                                            <span>Applied: {new Date(app.created_at).toLocaleDateString()}</span>
-                                        </div>
-                                    ) : (
-                                        <div className="candidate-snippet">
-                                            <p className="bio-preview cover-letter">{app.cover_letter || "No cover letter provided."}</p>
-                                            <div className="date-tag">Applied: {new Date(app.created_at).toLocaleDateString()}</div>
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="action-row">
-                                    {role === 'project' && app.status === 'pending' && (
-                                        <div className="status-actions">
-                                            <button
-                                                className="action-btn interview"
-                                                onClick={() => handleUpdateStatus(app.id, 'interview')}
-                                            >
-                                                Interview
-                                            </button>
-                                            <button
-                                                className="action-btn reject"
-                                                onClick={() => handleUpdateStatus(app.id, 'rejected')}
-                                            >
-                                                Decline
-                                            </button>
-                                        </div>
-                                    )}
-                                    {role === 'project' && app.status === 'interview' && (
-                                        <div className="status-actions">
-                                            <button
-                                                className="action-btn hired"
-                                                onClick={() => handleUpdateStatus(app.id, 'hired')}
-                                            >
-                                                Hire Talent
-                                            </button>
-                                            <button
-                                                className="action-btn message"
-                                                onClick={() => handleStartChat(app.applicant_id)}
-                                            >
-                                                <FaComments /> Message
-                                            </button>
-                                        </div>
-                                    )}
-                                    {app.resume_url && (
-                                        <a
-                                            href={app.resume_url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="action-btn cv-btn"
-                                            style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '8px' }}
-                                        >
-                                            <FaFilePdf /> CV
-                                        </a>
-                                    )}
-                                    <button className="text-action-btn">
-                                        {role === 'talent' ? 'View Job Details' : 'Full Profile'}
-                                        <FaChevronRight />
-                                    </button>
-                                </div>
+                            <Skeleton width="100%" height="1px" />
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                <Skeleton width="110px" height="0.9rem" />
+                                <Skeleton width="96px" height="32px" />
                             </div>
                         </div>
-                    ))
-                )}
-            </div>
+                    ))}
+                </div>
+            ) : filteredApps.length === 0 ? (
+                <EmptyState
+                    icon={<FaBriefcase />}
+                    title={
+                        applications.length === 0
+                            ? isProject
+                                ? 'No applicants yet'
+                                : 'No applications yet'
+                            : `No ${activeTab} applications`
+                    }
+                    description={
+                        applications.length === 0
+                            ? isProject
+                                ? 'Post an open role to start receiving applications from Web3 talent.'
+                                : 'Explore open roles across DeFi, NFT, Infrastructure, and DAO teams.'
+                            : 'Switch tabs or view all applications.'
+                    }
+                    actionLabel={
+                        applications.length === 0
+                            ? isProject
+                                ? 'Manage Jobs'
+                                : 'Find Work'
+                            : 'View All Applications'
+                    }
+                    onAction={() => {
+                        if (applications.length === 0) {
+                            navigate('/app/jobs');
+                        } else {
+                            setActiveTab('all');
+                        }
+                    }}
+                />
+            ) : (
+                <div className="hp-apps-grid">
+                    {filteredApps.map((app) => {
+                        const meta = STATUS_META[app.normalizedStatus] || STATUS_META.pending;
+                        return (
+                            <article
+                                key={app.id}
+                                className={`hp-app-card ${selectedApp?.id === app.id ? 'is-selected' : ''}`}
+                                onClick={() => setSelectedApp(app)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') setSelectedApp(app);
+                                }}
+                            >
+                                <div className="hp-app-top">
+                                    <div className="hp-entity-avatar">
+                                        {app.entityAvatar ? (
+                                            <img src={app.entityAvatar} alt={app.companyName} />
+                                        ) : isProject ? (
+                                            <FaUser />
+                                        ) : (
+                                            <FaBuilding />
+                                        )}
+                                    </div>
+
+                                    <div className="hp-entity-info">
+                                        <h3>{app.jobTitle}</h3>
+                                        <span className="hp-entity-sub">
+                                            {app.companyName} • {app.companyTagline}
+                                        </span>
+                                    </div>
+
+                                    <Badge variant={meta.variant}>
+                                        {meta.icon} {meta.label}
+                                    </Badge>
+                                </div>
+
+                                <div className="hp-app-meta">
+                                    <span>
+                                        <FaCalendarAlt size={11} /> Applied {new Date(app.created_at).toLocaleDateString()}
+                                    </span>
+                                    {app.resume_url && (
+                                        <span className="hp-resume-tag">
+                                            <FaFilePdf size={11} /> Resume attached
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="hp-app-footer">
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setSelectedApp(app);
+                                        }}
+                                    >
+                                        Timeline &amp; Details <FaArrowRight size={10} />
+                                    </Button>
+
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        disabled={chatLoadingId === app.id || !app.chatTargetId}
+                                        onClick={(e) => handleStartChat(app, e)}
+                                    >
+                                        <FaComments size={12} /> {chatLoadingId === app.id ? 'Opening...' : 'Message'}
+                                    </Button>
+                                </div>
+                            </article>
+                        );
+                    })}
+                </div>
+            )}
+
+            {/* Application Detail Slide-Over Panel with Status Timeline */}
+            {selectedApp && (
+                <div className="hp-detail-overlay" onClick={() => setSelectedApp(null)}>
+                    <aside className="hp-detail-panel" onClick={(e) => e.stopPropagation()}>
+                        <div className="hp-detail-head">
+                            <div>
+                                <span className="hp-detail-eyebrow">{selectedApp.companyName}</span>
+                                <h2>{selectedApp.jobTitle}</h2>
+                            </div>
+                            <button type="button" className="hp-close-icon" onClick={() => setSelectedApp(null)} aria-label="Close">
+                                <FaTimes />
+                            </button>
+                        </div>
+
+                        <div className="hp-detail-status-row">
+                            <Badge variant={(STATUS_META[selectedApp.normalizedStatus] || STATUS_META.pending).variant}>
+                                {(STATUS_META[selectedApp.normalizedStatus] || STATUS_META.pending).icon}{' '}
+                                {(STATUS_META[selectedApp.normalizedStatus] || STATUS_META.pending).label}
+                            </Badge>
+                            <span className="hp-detail-date">
+                                Applied {new Date(selectedApp.created_at).toLocaleDateString()}
+                            </span>
+                        </div>
+
+                        {/* Status Timeline */}
+                        <div className="hp-detail-section">
+                            <h4>Status Timeline</h4>
+                            <ol className="hp-timeline">
+                                {buildTimelineSteps(selectedApp).map((step, idx) => (
+                                    <li key={idx} className={`hp-timeline-item is-${step.state}`}>
+                                        <div className="hp-timeline-dot">
+                                            {step.state === 'done' && <FaCheck size={9} />}
+                                            {step.state === 'rejected' && <FaTimes size={9} />}
+                                        </div>
+                                        <div className="hp-timeline-body">
+                                            <strong>{step.label}</strong>
+                                            <span>{step.sub}</span>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ol>
+                        </div>
+
+                        {/* Cover Letter */}
+                        <div className="hp-detail-section">
+                            <h4>Cover Note</h4>
+                            <p className="hp-cover-note">
+                                {selectedApp.cover_letter || 'No cover letter was included with this application.'}
+                            </p>
+                        </div>
+
+                        {/* Resume */}
+                        {selectedApp.resume_url && (
+                            <div className="hp-detail-section">
+                                <h4>Attachment</h4>
+                                <a
+                                    href={selectedApp.resume_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="hp-resume-link"
+                                >
+                                    <FaFilePdf /> Open Resume PDF
+                                </a>
+                            </div>
+                        )}
+
+                        {/* Project Owner Pipeline Actions */}
+                        {isProject && (
+                            <div className="hp-detail-section">
+                                <h4>Update Pipeline Stage</h4>
+                                <div className="hp-pipeline-actions">
+                                    <Button
+                                        variant={selectedApp.normalizedStatus === 'shortlisted' ? 'primary' : 'outline'}
+                                        size="sm"
+                                        onClick={() => handleUpdateStatus(selectedApp.id, 'shortlisted')}
+                                    >
+                                        Shortlist
+                                    </Button>
+                                    <Button
+                                        variant={selectedApp.normalizedStatus === 'hired' ? 'primary' : 'outline'}
+                                        size="sm"
+                                        onClick={() => handleUpdateStatus(selectedApp.id, 'hired')}
+                                    >
+                                        Mark Hired
+                                    </Button>
+                                    <Button
+                                        variant="danger"
+                                        size="sm"
+                                        onClick={() => handleUpdateStatus(selectedApp.id, 'rejected')}
+                                    >
+                                        Reject
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="hp-detail-footer">
+                            {selectedApp.job_id && (
+                                <Button
+                                    variant="outline"
+                                    onClick={() => navigate(`/app/jobs/${selectedApp.job_id}`)}
+                                >
+                                    View Job
+                                </Button>
+                            )}
+                            <Button
+                                variant="primary"
+                                style={{ flex: 1 }}
+                                disabled={chatLoadingId === selectedApp.id || !selectedApp.chatTargetId}
+                                onClick={() => handleStartChat(selectedApp)}
+                            >
+                                <FaComments /> {chatLoadingId === selectedApp.id ? 'Opening...' : 'Message'}
+                            </Button>
+                        </div>
+                    </aside>
+                </div>
+            )}
 
             <style>{`
-                .apps-page-container { max-width: 1000px; margin: 0 auto; padding-bottom: 3rem; }
-                .page-header { margin-bottom: 2.5rem; display: flex; justify-content: space-between; align-items: flex-end; }
-                .page-header h1 { font-size: 2.2rem; margin-bottom: 0.5rem; color: #fff; font-weight: 800; }
-                .page-header p { color: #888; font-size: 1.1rem; margin: 0; }
-                
-                .pipeline-grid { display: flex; flex-direction: column; gap: 1.25rem; }
-                
-                .refined-app-card {
-                    background: #0d0d0d;
-                    border: 1px solid #1a1a1a;
-                    border-radius: 16px;
-                    padding: 1.5rem;
-                    transition: all 0.3s ease;
+                .hp-apps-page {
+                    max-width: 1200px;
+                    margin: 0 auto;
                     display: flex;
                     flex-direction: column;
-                    gap: 1.5rem;
+                    gap: var(--space-5);
                 }
-                .refined-app-card:hover { border-color: #333; transform: translateY(-2px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
 
-                .card-top { display: flex; justify-content: space-between; align-items: flex-start; }
-                .entity-info { display: flex; align-items: center; gap: 1.25rem; }
-                
-                .avatar-wrapper {
-                    width: 56px;
-                    height: 56px;
-                    background: #1a1a1a;
-                    border: 1px solid #222;
-                    border-radius: 12px;
+                .hp-apps-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-end;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                }
+                .hp-apps-title-row {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                }
+                .hp-apps-header h1 {
+                    margin: 0;
+                    font-size: var(--text-2xl);
+                    color: var(--color-text);
+                }
+                .hp-apps-header p {
+                    margin: var(--space-1) 0 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-apps-tabs-wrap {
+                    display: flex;
+                    align-items: center;
+                }
+
+                .hp-apps-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-4);
+                }
+                .hp-app-card,
+                .hp-app-card-skeleton {
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-5);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                    box-shadow: var(--shadow-sm);
+                    transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+                }
+                .hp-app-card {
+                    cursor: pointer;
+                }
+                .hp-app-card:hover,
+                .hp-app-card.is-selected {
+                    border-color: var(--color-primary);
+                    transform: translateY(-2px);
+                    box-shadow: var(--shadow-md);
+                }
+
+                .hp-app-top {
+                    display: flex;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                }
+                .hp-entity-avatar {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: var(--radius);
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-primary);
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    color: #555;
-                    font-size: 1.4rem;
+                    font-size: 1.15rem;
+                    flex-shrink: 0;
                     overflow: hidden;
                 }
-                .avatar-wrapper img { width: 100%; height: 100%; object-fit: cover; }
-                
-                .details h3 { margin: 0 0 4px 0; font-size: 1.2rem; color: #fff; font-weight: 700; }
-                .subtitle { color: #888; margin: 0; font-size: 0.95rem; }
+                .hp-entity-avatar img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                }
+                .hp-entity-info {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .hp-entity-info h3 {
+                    margin: 0;
+                    font-size: var(--text-lg);
+                    color: var(--color-text);
+                    line-height: 1.25;
+                }
+                .hp-entity-sub {
+                    display: block;
+                    margin-top: 2px;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
 
-                .status-badge {
+                .hp-app-meta {
                     display: flex;
                     align-items: center;
-                    gap: 8px;
-                    padding: 6px 14px;
-                    border-radius: 99px;
-                    font-size: 0.8rem;
-                    font-weight: 700;
-                    text-transform: uppercase;
-                    letter-spacing: 0.5px;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-subtle);
                 }
-                .status-badge.pending { background: rgba(241, 196, 15, 0.1); color: #f1c40f; border: 1px solid rgba(241, 196, 15, 0.2); }
-                .status-badge.interview { background: rgba(52, 152, 219, 0.1); color: #3498db; border: 1px solid rgba(52, 152, 219, 0.2); }
-                .status-badge.rejected { background: rgba(231, 76, 60, 0.1); color: #e74c3c; border: 1px solid rgba(231, 76, 60, 0.2); }
-                .status-badge.hired { background: rgba(46, 204, 113, 0.1); color: #2ecc71; border: 1px solid rgba(46, 204, 113, 0.2); }
+                .hp-app-meta span {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                }
+                .hp-resume-tag {
+                    color: var(--color-primary);
+                    font-weight: 600;
+                }
 
-                .card-bottom {
-                    background: rgba(255,255,255,0.02);
-                    border-radius: 12px;
-                    padding: 1.25rem;
+                .hp-app-footer {
+                    margin-top: auto;
+                    padding-top: var(--space-3);
+                    border-top: 1px solid var(--color-border);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-2);
+                }
+
+                /* Detail Drawer */
+                .hp-detail-overlay {
+                    position: fixed;
+                    inset: 0;
+                    background: rgba(0, 0, 0, 0.78);
+                    backdrop-filter: blur(6px);
+                    z-index: 120;
+                    display: flex;
+                    justify-content: flex-end;
+                }
+                .hp-detail-panel {
+                    width: 100%;
+                    max-width: 480px;
+                    height: 100%;
+                    background: var(--color-bg);
+                    border-left: 1px solid var(--color-border-strong);
+                    padding: var(--space-6);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-5);
+                    overflow-y: auto;
+                    box-shadow: var(--shadow-md);
+                }
+                .hp-detail-head {
                     display: flex;
                     justify-content: space-between;
-                    align-items: center;
-                    gap: 1rem;
+                    align-items: flex-start;
+                    gap: var(--space-3);
                 }
-                
-                .preview-content { flex: 1; }
-                .bio-preview { 
-                    color: #aaa; 
-                    margin: 0 0 8px 0; 
-                    font-size: 0.9rem; 
-                    line-height: 1.5;
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
+                .hp-detail-eyebrow {
+                    font-size: var(--text-xs);
+                    color: var(--color-primary);
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.05em;
                 }
-                .date-tag, .app-snippet { font-size: 0.8rem; color: #555; display: flex; gap: 8px; align-items: center; }
-
-                .text-action-btn {
-                    background: transparent;
-                    border: none;
-                    color: var(--primary-orange);
-                    font-size: 0.9rem;
-                    font-weight: 600;
+                .hp-detail-head h2 {
+                    margin: 4px 0 0;
+                    font-size: var(--text-xl);
+                    color: var(--color-text);
+                }
+                .hp-close-icon {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
                     display: flex;
                     align-items: center;
-                    gap: 8px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    transition: gap 0.2s;
+                    justify-content: center;
+                    flex-shrink: 0;
                 }
-                .text-action-btn:hover { gap: 12px; }
+                .hp-close-icon:hover {
+                    border-color: var(--color-primary);
+                    color: var(--color-primary);
+                }
+                .hp-detail-status-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-3);
+                }
+                .hp-detail-date {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-subtle);
+                }
+                .hp-detail-section {
+                    padding-top: var(--space-4);
+                    border-top: 1px solid var(--color-border);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-detail-section h4 {
+                    margin: 0;
+                    font-size: var(--text-xs);
+                    text-transform: uppercase;
+                    letter-spacing: 0.06em;
+                    color: var(--color-text-subtle);
+                }
 
-                .status-actions { display: flex; gap: 8px; flex: 1; }
-                .action-btn {
-                    padding: 8px 16px;
-                    border-radius: 8px;
-                    font-size: 0.85rem;
+                /* Status Timeline */
+                .hp-timeline {
+                    list-style: none;
+                    margin: 0;
+                    padding: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-timeline-item {
+                    display: flex;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                    position: relative;
+                }
+                .hp-timeline-item:not(:last-child)::after {
+                    content: '';
+                    position: absolute;
+                    left: 9px;
+                    top: 22px;
+                    bottom: -14px;
+                    width: 2px;
+                    background: var(--color-border);
+                }
+                .hp-timeline-item.is-done:not(:last-child)::after {
+                    background: var(--color-primary);
+                }
+                .hp-timeline-dot {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: var(--radius-full);
+                    border: 2px solid var(--color-border-strong);
+                    background: var(--color-bg);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    color: var(--color-text);
+                    flex-shrink: 0;
+                    margin-top: 2px;
+                    z-index: 1;
+                }
+                .hp-timeline-item.is-done .hp-timeline-dot {
+                    background: var(--color-primary);
+                    border-color: var(--color-primary);
+                }
+                .hp-timeline-item.is-active .hp-timeline-dot {
+                    border-color: var(--color-primary);
+                    box-shadow: 0 0 0 4px var(--color-primary-soft);
+                }
+                .hp-timeline-item.is-rejected .hp-timeline-dot {
+                    background: var(--color-danger);
+                    border-color: var(--color-danger);
+                }
+                .hp-timeline-body {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                }
+                .hp-timeline-body strong {
+                    font-size: var(--text-sm);
+                    color: var(--color-text);
+                }
+                .hp-timeline-body span {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
+
+                .hp-cover-note {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                    line-height: 1.6;
+                    white-space: pre-wrap;
+                }
+                .hp-resume-link {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    padding: var(--space-2) var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-primary-border);
+                    background: var(--color-primary-soft);
+                    color: var(--color-primary);
+                    font-size: var(--text-sm);
                     font-weight: 600;
-                    cursor: pointer;
-                    transition: all 0.2s;
-                    border: 1px solid transparent;
+                    width: fit-content;
                 }
-                .action-btn.interview { background: #3498db; color: #fff; }
-                .action-btn.interview:hover { background: #2980b9; }
-                .action-btn.reject { background: #e74c3c; color: #fff; }
-                .action-btn.reject:hover { background: #c0392b; }
-                .action-btn.hired { background: #2ecc71; color: #fff; }
-                .action-btn.hired:hover { background: #27ae60; }
-                .action-btn.message { background: #9b59b6; color: #fff; display: flex; align-items: center; gap: 8px; }
-                .action-btn.message:hover { background: #8e44ad; }
-                .action-btn.cv-btn { background: #333; color: #fff; border: 1px solid #444; }
-                .action-btn.cv-btn:hover { background: #444; border-color: #555; }
-
-                .loading-state, .empty-state-view { 
-                    text-align: center; 
-                    padding: 5rem 2rem; 
-                    color: #444; 
-                    border: 1px dashed #222; 
-                    border-radius: 20px;
+                .hp-pipeline-actions {
+                    display: flex;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
                 }
-                .empty-icon { font-size: 3rem; opacity: 0.1; margin-bottom: 1rem; }
+                .hp-detail-footer {
+                    margin-top: auto;
+                    padding-top: var(--space-4);
+                    border-top: 1px solid var(--color-border);
+                    display: flex;
+                    gap: var(--space-3);
+                    position: sticky;
+                    bottom: 0;
+                    background: var(--color-bg);
+                }
 
-                @media (max-width: 768px) {
-                    .card-top { flex-direction: column; gap: 1rem; }
-                    .card-bottom { flex-direction: column; align-items: flex-start; }
-                    .action-row { width: 100%; border-top: 1px solid #222; padding-top: 12px; margin-top: 8px; }
-                    .page-header h1 { font-size: 1.8rem; }
+                @media (max-width: 900px) {
+                    .hp-apps-grid { grid-template-columns: 1fr; }
                 }
             `}</style>
         </div>

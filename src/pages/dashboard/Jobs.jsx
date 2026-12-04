@@ -1,37 +1,117 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useData } from '../../context/useData';
 import { supabase } from '../../supabaseClient';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../context/useToast';
 import { useConfirm } from '../../components/useConfirm';
 import Button from '../../components/Button';
-import Card from '../../components/Card';
+import Badge from '../../components/Badge';
+import Tabs from '../../components/Tabs';
+import EmptyState from '../../components/EmptyState';
+import Skeleton from '../../components/Skeleton';
 import RichTextEditor from '../../components/RichTextEditor';
-import { FaBriefcase, FaMoneyBillWave, FaMapMarkerAlt, FaPlus, FaBuilding, FaTimes, FaEdit, FaTrash, FaFire } from 'react-icons/fa';
+import { parseMarkdown } from '../../utils/markdown';
+import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
+import {
+    FaBriefcase,
+    FaMoneyBillWave,
+    FaMapMarkerAlt,
+    FaPlus,
+    FaBuilding,
+    FaTimes,
+    FaEdit,
+    FaTrash,
+    FaSearch,
+    FaSlidersH,
+    FaBookmark,
+    FaRegBookmark,
+    FaExternalLinkAlt,
+    FaArrowRight,
+    FaClock,
+    FaChevronLeft,
+    FaChevronRight,
+    FaFire,
+} from 'react-icons/fa';
 
 const JOB_TITLE_SUGGESTIONS = [
-    "Full Stack Developer", "Frontend Engineer", "Backend Developer",
-    "Solidity Developer", "Smart Contract Auditor", "Product Manager",
-    "UX/UI Designer", "DevOps Engineer", "Marketing Lead", "Community Manager"
+    'Full Stack Developer', 'Frontend Engineer', 'Backend Developer',
+    'Solidity Developer', 'Smart Contract Auditor', 'Product Manager',
+    'UX/UI Designer', 'DevOps Engineer', 'Marketing Lead', 'Community Manager',
 ];
 
 const TAG_SUGGESTIONS = [
-    "React", "Solidity", "Rust", "TypeScript", "Node.js", "Web3.js",
-    "Ethers.js", "Hardhat", "Foundry", "TailwindCSS", "Next.js", "Python"
+    'React', 'Solidity', 'Rust', 'TypeScript', 'Node.js', 'Web3.js',
+    'Ethers.js', 'Hardhat', 'Foundry', 'TailwindCSS', 'Next.js', 'Python',
 ];
+
+const PAY_FILTERS = [
+    { id: 'any', label: 'Any Pay' },
+    { id: '50k', label: '$50k+', minAnnual: 50000 },
+    { id: '100k', label: '$100k+', minAnnual: 100000 },
+    { id: '150k', label: '$150k+', minAnnual: 150000 },
+];
+
+const PAGE_SIZE = 8;
+
+function estimateAnnualMinPay(salaryStr) {
+    if (!salaryStr || typeof salaryStr !== 'string') return 0;
+    const lower = salaryStr.toLowerCase();
+    const matches = [...lower.matchAll(/(\d+(?:[.,]\d+)?)\s*(k)?/g)];
+    if (matches.length === 0) return 0;
+
+    const values = matches
+        .map((m) => {
+            const num = parseFloat(m[1].replace(/,/g, ''));
+            if (Number.isNaN(num)) return 0;
+            if (m[2] === 'k') return num * 1000;
+            if (lower.includes('/hr') || lower.includes('hour')) return num * 2000;
+            if (lower.includes('/mo') || lower.includes('month')) return num * 12;
+            return num;
+        })
+        .filter((v) => v > 0);
+
+    return values.length > 0 ? Math.max(...values) : 0;
+}
 
 const Jobs = () => {
     const { user } = useAuth();
     const { projects, refreshData, loading, error } = useData();
     const navigate = useNavigate();
     const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { showToast } = useToast();
     const { confirm } = useConfirm();
-    const [isPosting, setIsPosting] = useState(false); // Modal state
-    const [editingJob, setEditingJob] = useState(null); // Track job being edited
 
-    // New Job Form State
+    const isProject = user?.user_metadata?.role === 'project';
+    const savedStorageKey = user?.id ? `hp_saved_jobs_${user.id}` : 'hp_saved_jobs_guest';
+
+    // Saved jobs state
+    const [savedJobIds, setSavedJobIds] = useState(() => {
+        try {
+            const raw = localStorage.getItem(savedStorageKey);
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
+
+    // Search & filter state
+    const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') || '');
+    const [activeTab, setActiveTab] = useState('all'); // 'all' | 'saved'
+    const [typeFilter, setTypeFilter] = useState('all');
+    const [locationFilter, setLocationFilter] = useState('all'); // 'all' | 'remote' | 'onsite'
+    const [payFilter, setPayFilter] = useState('any');
+    const [skillFilter, setSkillFilter] = useState('');
+    const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+    const [currentPage, setCurrentPage] = useState(1);
+
+    // Detail drawer state
+    const [selectedJob, setSelectedJob] = useState(null);
+
+    // Post / Edit Job Modal state
+    const [isPosting, setIsPosting] = useState(false);
+    const [editingJob, setEditingJob] = useState(null);
     const [newJob, setNewJob] = useState({
         title: '',
         type: 'full-time',
@@ -41,25 +121,146 @@ const Jobs = () => {
         description: '',
         requirements: '',
         tags: '',
-        logo_url: '', // Specific job/project logo
+        logo_url: '',
         external_platform: '',
         external_apply_url: '',
         company: '',
-        is_high_demand: false
+        is_high_demand: false,
     });
-
     const [titleSuggestions, setTitleSuggestions] = useState([]);
     const [tagSuggestions, setTagSuggestions] = useState([]);
+
+    // Sync ?q= param from topbar search
+    useEffect(() => {
+        const q = searchParams.get('q') || '';
+        setSearchQuery(q);
+    }, [searchParams]);
+
+    // Persist saved jobs
+    useEffect(() => {
+        try {
+            localStorage.setItem(savedStorageKey, JSON.stringify(savedJobIds));
+        } catch {
+            // Ignore storage errors
+        }
+    }, [savedJobIds, savedStorageKey]);
 
     useEffect(() => {
         if (location.state?.editJob) {
             handleEditClick(location.state.editJob);
-            // Clear state so it doesn't reopen on refresh
             window.history.replaceState({}, document.title);
         }
     }, [location]);
 
-    const isProject = user?.user_metadata?.role === 'project';
+    const liveJobs = useMemo(
+        () => projects.filter((p) => !String(p.id).startsWith('mock-')),
+        [projects],
+    );
+
+    const availableSkills = useMemo(() => {
+        const counts = new Map();
+        for (const job of liveJobs) {
+            const tags = Array.isArray(job.tags) ? job.tags : [];
+            for (const t of tags) {
+                const clean = String(t).trim();
+                if (!clean) continue;
+                counts.set(clean, (counts.get(clean) || 0) + 1);
+            }
+        }
+        return [...counts.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 12)
+            .map(([tag]) => tag);
+    }, [liveJobs]);
+
+    const filteredJobs = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        const selectedPay = PAY_FILTERS.find((p) => p.id === payFilter);
+
+        return liveJobs.filter((job) => {
+            if (activeTab === 'saved' && !savedJobIds.includes(job.id)) {
+                return false;
+            }
+
+            if (q) {
+                const tagsStr = Array.isArray(job.tags) ? job.tags.join(' ') : '';
+                const haystack = `${job.role || ''} ${job.company || ''} ${job.location || ''} ${job.category || ''} ${tagsStr}`.toLowerCase();
+                if (!haystack.includes(q)) return false;
+            }
+
+            if (typeFilter !== 'all' && (job.type || '').toLowerCase() !== typeFilter) {
+                return false;
+            }
+
+            const locLower = (job.location || '').toLowerCase();
+            if (locationFilter === 'remote' && !locLower.includes('remote')) {
+                return false;
+            }
+            if (locationFilter === 'onsite' && locLower.includes('remote')) {
+                return false;
+            }
+
+            if (skillFilter) {
+                const tags = Array.isArray(job.tags) ? job.tags.map((t) => String(t).toLowerCase()) : [];
+                if (!tags.some((t) => t.includes(skillFilter.toLowerCase()))) {
+                    return false;
+                }
+            }
+
+            if (selectedPay?.minAnnual) {
+                if (estimateAnnualMinPay(job.salary) < selectedPay.minAnnual) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    }, [liveJobs, activeTab, savedJobIds, searchQuery, typeFilter, locationFilter, skillFilter, payFilter]);
+
+    // Reset page when filters change
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchQuery, activeTab, typeFilter, locationFilter, skillFilter, payFilter]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredJobs.length / PAGE_SIZE));
+    const safePage = Math.min(currentPage, totalPages);
+    const paginatedJobs = filteredJobs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+    const activeFilterCount =
+        (typeFilter !== 'all' ? 1 : 0) +
+        (locationFilter !== 'all' ? 1 : 0) +
+        (payFilter !== 'any' ? 1 : 0) +
+        (skillFilter ? 1 : 0);
+
+    const clearAllFilters = () => {
+        setSearchQuery('');
+        setSearchParams({});
+        setTypeFilter('all');
+        setLocationFilter('all');
+        setPayFilter('any');
+        setSkillFilter('');
+        setActiveTab('all');
+    };
+
+    const toggleSaveJob = (jobId, e) => {
+        if (e) e.stopPropagation();
+        setSavedJobIds((prev) => {
+            const exists = prev.includes(jobId);
+            const next = exists ? prev.filter((id) => id !== jobId) : [...prev, jobId];
+            showToast(exists ? 'Removed from saved jobs.' : 'Job saved for later.', 'info');
+            return next;
+        });
+    };
+
+    const handleApplyFromCardOrDrawer = (job, e) => {
+        if (e) e.stopPropagation();
+        if (job.external_apply_url) {
+            trackJobReferralClick(job.id);
+            openExternalJobUrl(job.external_apply_url);
+            return;
+        }
+        navigate(`/app/jobs/${job.id}`);
+    };
 
     const handlePostJob = async (e) => {
         e.preventDefault();
@@ -81,16 +282,13 @@ const Jobs = () => {
                 is_high_demand: !!newJob.is_high_demand,
                 clicks_count: editingJob?.clicks_count || 0,
                 tags: typeof newJob.tags === 'string'
-                    ? newJob.tags.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
-                    : newJob.tags
+                    ? newJob.tags.split(',').map((tag) => tag.trim()).filter((tag) => tag !== '')
+                    : newJob.tags,
             };
 
             let result;
             if (editingJob) {
-                result = await supabase
-                    .from('jobs')
-                    .update(jobData)
-                    .eq('id', editingJob.id);
+                result = await supabase.from('jobs').update(jobData).eq('id', editingJob.id);
             } else {
                 result = await supabase.from('jobs').insert([jobData]);
             }
@@ -99,12 +297,9 @@ const Jobs = () => {
 
             setIsPosting(false);
             setEditingJob(null);
-
-            // Refresh global context so the list updates
             if (refreshData) await refreshData();
             showToast(editingJob ? 'Job updated successfully!' : 'Job published successfully!', 'success');
 
-            // Reset form
             setNewJob({
                 title: '',
                 type: 'full-time',
@@ -118,11 +313,10 @@ const Jobs = () => {
                 external_platform: '',
                 external_apply_url: '',
                 company: '',
-                is_high_demand: false
+                is_high_demand: false,
             });
-
         } catch (err) {
-            alert('Error saving job: ' + err.message);
+            showToast('Error saving job: ' + err.message, 'error');
         }
     };
 
@@ -141,7 +335,7 @@ const Jobs = () => {
             external_platform: job.external_platform || '',
             external_apply_url: job.external_apply_url || '',
             company: job.company || job.external_platform || '',
-            is_high_demand: !!job.is_high_demand
+            is_high_demand: !!job.is_high_demand,
         });
         setIsPosting(true);
     };
@@ -150,19 +344,14 @@ const Jobs = () => {
         const isConfirmed = await confirm('Are you sure you want to delete this job posting?', {
             variant: 'error',
             confirmText: 'Delete Job',
-            title: 'Delete Posting'
+            title: 'Delete Posting',
         });
-
         if (!isConfirmed) return;
 
         try {
-            const { error } = await supabase
-                .from('jobs')
-                .delete()
-                .eq('id', jobId);
-
-            if (error) throw error;
-
+            const { error: delError } = await supabase.from('jobs').delete().eq('id', jobId);
+            if (delError) throw delError;
+            if (selectedJob?.id === jobId) setSelectedJob(null);
             if (refreshData) await refreshData();
             showToast('Job deleted successfully.', 'success');
         } catch (err) {
@@ -173,10 +362,7 @@ const Jobs = () => {
     const handleTitleChange = (val) => {
         setNewJob({ ...newJob, title: val });
         if (val.length > 1) {
-            const filtered = JOB_TITLE_SUGGESTIONS.filter(s =>
-                s.toLowerCase().includes(val.toLowerCase())
-            );
-            setTitleSuggestions(filtered);
+            setTitleSuggestions(JOB_TITLE_SUGGESTIONS.filter((s) => s.toLowerCase().includes(val.toLowerCase())));
         } else {
             setTitleSuggestions([]);
         }
@@ -186,10 +372,7 @@ const Jobs = () => {
         setNewJob({ ...newJob, tags: val });
         const lastTag = val.split(',').pop().trim();
         if (lastTag.length > 0) {
-            const filtered = TAG_SUGGESTIONS.filter(s =>
-                s.toLowerCase().includes(lastTag.toLowerCase())
-            );
-            setTagSuggestions(filtered);
+            setTagSuggestions(TAG_SUGGESTIONS.filter((s) => s.toLowerCase().includes(lastTag.toLowerCase())));
         } else {
             setTagSuggestions([]);
         }
@@ -198,154 +381,522 @@ const Jobs = () => {
     const selectTag = (tag) => {
         const parts = newJob.tags.split(',');
         parts.pop();
-        const newVal = [...parts.map(p => p.trim()), tag].join(', ') + ', ';
+        const newVal = [...parts.map((p) => p.trim()), tag].join(', ') + ', ';
         setNewJob({ ...newJob, tags: newVal });
         setTagSuggestions([]);
     };
 
-    // Filter to show only Live jobs (exclude mocks starting with 'mock-')
-    const liveJobs = projects.filter(p => !String(p.id).startsWith('mock-'));
+    const renderFilterControls = () => (
+        <div className="hp-filters-content">
+            <div className="hp-filter-group">
+                <label>Job Type</label>
+                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                    <option value="all">All Types</option>
+                    <option value="full-time">Full-time</option>
+                    <option value="contract">Contract</option>
+                    <option value="freelance">Freelance</option>
+                    <option value="dao">DAO Contributor</option>
+                </select>
+            </div>
+
+            <div className="hp-filter-group">
+                <label>Location</label>
+                <select value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)}>
+                    <option value="all">All Locations</option>
+                    <option value="remote">Remote Only</option>
+                    <option value="onsite">On-site / Hybrid</option>
+                </select>
+            </div>
+
+            <div className="hp-filter-group">
+                <label>Pay Range</label>
+                <select value={payFilter} onChange={(e) => setPayFilter(e.target.value)}>
+                    {PAY_FILTERS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="hp-filter-group">
+                <label>Skill</label>
+                <input
+                    value={skillFilter}
+                    onChange={(e) => setSkillFilter(e.target.value)}
+                    placeholder="e.g. Solidity, React"
+                />
+            </div>
+
+            {availableSkills.length > 0 && (
+                <div className="hp-skill-pills">
+                    {availableSkills.map((skill) => {
+                        const active = skillFilter.toLowerCase() === skill.toLowerCase();
+                        return (
+                            <button
+                                key={skill}
+                                type="button"
+                                className={`hp-skill-pill ${active ? 'active' : ''}`}
+                                onClick={() => setSkillFilter(active ? '' : skill)}
+                            >
+                                {skill}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            {activeFilterCount > 0 && (
+                <Button variant="ghost" size="sm" onClick={clearAllFilters}>
+                    Clear Filters ({activeFilterCount})
+                </Button>
+            )}
+        </div>
+    );
 
     return (
-        <div className="jobs-page">
-            <div className="page-header">
+        <div className="hp-jobs-page">
+            {/* Page Header */}
+            <header className="hp-jobs-header">
                 <div>
-                    <h1>{isProject ? 'Job Management Console' : 'Explore Opportunities'}</h1>
-                    <p>{isProject ? 'Create and manage your project roles.' : 'Live roles from the ecosystem.'}</p>
+                    <div className="hp-jobs-title-row">
+                        <h1>{isProject ? 'Job Management Console' : 'Explore Opportunities'}</h1>
+                        <Badge variant="orange">{filteredJobs.length} roles</Badge>
+                    </div>
+                    <p>{isProject ? 'Create, edit, and track your open project roles.' : 'Discover vetted Web3 roles and apply in seconds.'}</p>
                 </div>
-                {isProject && (
-                    <Button variant="primary" onClick={() => setIsPosting(true)}>
-                        <FaPlus /> Create New Role
-                    </Button>
-                )}
+
+                <div className="hp-jobs-header-actions">
+                    <Tabs
+                        activeTab={activeTab}
+                        onChange={setActiveTab}
+                        tabs={[
+                            { id: 'all', label: 'All Roles', count: liveJobs.length },
+                            { id: 'saved', label: 'Saved', count: savedJobIds.length },
+                        ]}
+                    />
+                    {isProject && (
+                        <Button variant="primary" onClick={() => setIsPosting(true)}>
+                            <FaPlus /> Post Role
+                        </Button>
+                    )}
+                </div>
+            </header>
+
+            {/* Search + Mobile Filter Trigger */}
+            <div className="hp-search-toolbar">
+                <div className="hp-search-box">
+                    <FaSearch className="hp-search-ic" />
+                    <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search by job title, company, or skill..."
+                    />
+                </div>
+                <Button
+                    variant="secondary"
+                    className="hp-mobile-filter-btn"
+                    onClick={() => setMobileFiltersOpen(true)}
+                >
+                    <FaSlidersH /> Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ''}
+                </Button>
             </div>
 
-            <div className="jobs-list">
-                {error && (
-                    <div className="error-alert" style={{ marginBottom: '2rem' }}>
-                        <p>Error loading jobs: {error}</p>
-                        <Button size="sm" variant="outline" onClick={() => refreshData && refreshData()}>Retry</Button>
-                    </div>
-                )}
+            {/* Desktop Filters Bar */}
+            <section className="hp-desktop-filters" aria-label="Job filters">
+                {renderFilterControls()}
+            </section>
 
-                {loading ? (
-                    <p>Loading...</p>
-                ) : liveJobs.length > 0 ? (liveJobs.map(job => (
-                    <div key={job.id} className="job-row" onClick={() => navigate(`/app/jobs/${job.id}`)}>
-                        <div className="job-main">
-                            <div className="company-logo">
-                                {(job.logoUrl || job.logo_url) ? (
-                                    <img src={job.logoUrl || job.logo_url} alt={job.company} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                ) : (
-                                    <FaBuilding />
-                                )}
+            {/* Mobile Filter Drawer */}
+            {mobileFiltersOpen && (
+                <div className="hp-drawer-overlay" onClick={() => setMobileFiltersOpen(false)}>
+                    <aside className="hp-filter-drawer" onClick={(e) => e.stopPropagation()}>
+                        <div className="hp-drawer-head">
+                            <h3>Filter Roles</h3>
+                            <button type="button" onClick={() => setMobileFiltersOpen(false)} aria-label="Close filters">
+                                <FaTimes />
+                            </button>
+                        </div>
+                        <div className="hp-drawer-body">{renderFilterControls()}</div>
+                        <div className="hp-drawer-foot">
+                            <Button variant="primary" style={{ width: '100%' }} onClick={() => setMobileFiltersOpen(false)}>
+                                Show {filteredJobs.length} Roles
+                            </Button>
+                        </div>
+                    </aside>
+                </div>
+            )}
+
+            {/* Error Banner */}
+            {error && (
+                <div className="hp-error-banner">
+                    <span>Error loading jobs: {error}</span>
+                    <Button size="sm" variant="outline" onClick={() => refreshData && refreshData()}>
+                        Retry
+                    </Button>
+                </div>
+            )}
+
+            {/* Job Cards Grid */}
+            {loading ? (
+                <div className="hp-jobs-grid">
+                    {[1, 2, 3, 4, 5, 6].map((i) => (
+                        <div key={i} className="hp-job-card-skeleton">
+                            <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                                <Skeleton width="44px" height="44px" />
+                                <div style={{ flex: 1 }}>
+                                    <Skeleton width="65%" height="1.1rem" style={{ marginBottom: '6px' }} />
+                                    <Skeleton width="40%" height="0.85rem" />
+                                </div>
                             </div>
-                            <div className="job-info">
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                    <h3>{job.role}</h3>
-                                    {job.is_high_demand && (
-                                        <span style={{ background: 'rgba(255, 69, 0, 0.2)', color: '#ff5722', border: '1px solid rgba(255, 87, 34, 0.4)', padding: '1px 7px', borderRadius: '99px', fontSize: '0.7rem', fontWeight: 700 }}>
-                                            🔥 High Demand
-                                        </span>
+                            <Skeleton width="85%" height="0.9rem" />
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                                <Skeleton width="60px" height="24px" />
+                                <Skeleton width="70px" height="24px" />
+                                <Skeleton width="55px" height="24px" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            ) : paginatedJobs.length === 0 ? (
+                <EmptyState
+                    icon={<FaBriefcase />}
+                    title={activeTab === 'saved' ? 'No saved jobs yet' : 'No matching roles found'}
+                    description={
+                        activeTab === 'saved'
+                            ? 'Bookmark roles you like to review and apply later.'
+                            : 'Try adjusting your search query or clearing active filters.'
+                    }
+                    actionLabel={activeFilterCount > 0 || searchQuery || activeTab === 'saved' ? 'Reset Filters' : isProject ? 'Post First Role' : undefined}
+                    onAction={
+                        activeFilterCount > 0 || searchQuery || activeTab === 'saved'
+                            ? clearAllFilters
+                            : isProject
+                                ? () => setIsPosting(true)
+                                : undefined
+                    }
+                />
+            ) : (
+                <>
+                    <div className="hp-jobs-grid">
+                        {paginatedJobs.map((job) => {
+                            const isSaved = savedJobIds.includes(job.id);
+                            const tags = Array.isArray(job.tags) ? job.tags : [];
+                            const isOwner = isProject && job.project_id === user?.id;
+
+                            return (
+                                <article
+                                    key={job.id}
+                                    className={`hp-job-card ${selectedJob?.id === job.id ? 'is-selected' : ''}`}
+                                    onClick={() => setSelectedJob(job)}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') setSelectedJob(job);
+                                    }}
+                                >
+                                    <div className="hp-card-top">
+                                        <div className="hp-company-logo">
+                                            {(job.logoUrl || job.logo_url) ? (
+                                                <img src={job.logoUrl || job.logo_url} alt={job.company} />
+                                            ) : (
+                                                <FaBuilding />
+                                            )}
+                                        </div>
+
+                                        <div className="hp-card-title-wrap">
+                                            <div className="hp-card-badges">
+                                                {job.is_high_demand && (
+                                                    <Badge variant="orange"><FaFire size={10} /> Hot</Badge>
+                                                )}
+                                                <Badge variant="outline">{job.type || 'Full-time'}</Badge>
+                                            </div>
+                                            <h3>{job.role}</h3>
+                                            <span className="hp-company-name">{job.company || 'Hiring Partner'}</span>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            className={`hp-save-btn ${isSaved ? 'saved' : ''}`}
+                                            onClick={(e) => toggleSaveJob(job.id, e)}
+                                            aria-label={isSaved ? 'Remove from saved' : 'Save job'}
+                                            title={isSaved ? 'Saved' : 'Save job'}
+                                        >
+                                            {isSaved ? <FaBookmark /> : <FaRegBookmark />}
+                                        </button>
+                                    </div>
+
+                                    <div className="hp-card-meta">
+                                        {job.salary && (
+                                            <span className="hp-pay-chip"><FaMoneyBillWave /> {job.salary}</span>
+                                        )}
+                                        {job.location && (
+                                            <span><FaMapMarkerAlt /> {job.location}</span>
+                                        )}
+                                        {job.posted && (
+                                            <span><FaClock /> {job.posted}</span>
+                                        )}
+                                    </div>
+
+                                    {tags.length > 0 && (
+                                        <div className="hp-card-skills">
+                                            {tags.slice(0, 4).map((tag, idx) => (
+                                                <Badge key={idx} variant="default">{tag}</Badge>
+                                            ))}
+                                            {tags.length > 4 && (
+                                                <Badge variant="outline">+{tags.length - 4}</Badge>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    <div className="hp-card-footer">
+                                        {isOwner ? (
+                                            <div className="hp-owner-btns">
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleEditClick(job);
+                                                    }}
+                                                >
+                                                    <FaEdit /> Edit
+                                                </Button>
+                                                <Button
+                                                    variant="danger"
+                                                    size="sm"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleDeleteJob(job.id);
+                                                    }}
+                                                >
+                                                    <FaTrash />
+                                                </Button>
+                                            </div>
+                                        ) : (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setSelectedJob(job);
+                                                }}
+                                            >
+                                                Details
+                                            </Button>
+                                        )}
+
+                                        <Button
+                                            variant="primary"
+                                            size="sm"
+                                            onClick={(e) => handleApplyFromCardOrDrawer(job, e)}
+                                        >
+                                            {job.external_apply_url ? (
+                                                <>Apply <FaExternalLinkAlt size={10} /></>
+                                            ) : (
+                                                <>Apply <FaArrowRight size={10} /></>
+                                            )}
+                                        </Button>
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+
+                    {/* Pagination */}
+                    {totalPages > 1 && (
+                        <div className="hp-pagination">
+                            <span className="hp-page-info">
+                                Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredJobs.length)} of {filteredJobs.length}
+                            </span>
+                            <div className="hp-page-controls">
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={safePage <= 1}
+                                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                                >
+                                    <FaChevronLeft size={10} /> Prev
+                                </Button>
+                                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                                    <button
+                                        key={pageNum}
+                                        type="button"
+                                        className={`hp-page-num ${pageNum === safePage ? 'active' : ''}`}
+                                        onClick={() => setCurrentPage(pageNum)}
+                                    >
+                                        {pageNum}
+                                    </button>
+                                ))}
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={safePage >= totalPages}
+                                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                                >
+                                    Next <FaChevronRight size={10} />
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+                </>
+            )}
+
+            {/* Job Detail Slide-Over Panel */}
+            {selectedJob && (
+                <div className="hp-detail-overlay" onClick={() => setSelectedJob(null)}>
+                    <aside className="hp-detail-panel" onClick={(e) => e.stopPropagation()}>
+                        <div className="hp-detail-head">
+                            <div className="hp-detail-company">
+                                <div className="hp-company-logo">
+                                    {(selectedJob.logoUrl || selectedJob.logo_url) ? (
+                                        <img src={selectedJob.logoUrl || selectedJob.logo_url} alt={selectedJob.company} />
+                                    ) : (
+                                        <FaBuilding />
                                     )}
                                 </div>
-                                <p className="company-name">{job.company || job.external_platform || 'Hiring Partner'}</p>
+                                <div>
+                                    <span className="hp-company-name">{selectedJob.company || 'Hiring Partner'}</span>
+                                    <h2>{selectedJob.role}</h2>
+                                </div>
+                            </div>
+                            <button type="button" className="hp-close-icon" onClick={() => setSelectedJob(null)} aria-label="Close panel">
+                                <FaTimes />
+                            </button>
+                        </div>
+
+                        <div className="hp-detail-badges">
+                            {selectedJob.is_high_demand && <Badge variant="orange"><FaFire size={10} /> High Demand</Badge>}
+                            {selectedJob.type && <Badge variant="outline">{selectedJob.type}</Badge>}
+                            {selectedJob.category && <Badge variant="default">{selectedJob.category}</Badge>}
+                            {selectedJob.salary && <Badge variant="white">{selectedJob.salary}</Badge>}
+                        </div>
+
+                        <div className="hp-detail-meta">
+                            {selectedJob.location && <span><FaMapMarkerAlt /> {selectedJob.location}</span>}
+                            {selectedJob.posted && <span><FaClock /> Posted {selectedJob.posted}</span>}
+                        </div>
+
+                        {Array.isArray(selectedJob.tags) && selectedJob.tags.length > 0 && (
+                            <div className="hp-detail-section">
+                                <h4>Skills</h4>
+                                <div className="hp-card-skills">
+                                    {selectedJob.tags.map((tag, idx) => (
+                                        <Badge key={idx} variant="orange">{tag}</Badge>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="hp-detail-section">
+                            <h4>Role Description</h4>
+                            <div className="rich-content-render">
+                                {parseMarkdown(selectedJob.description || 'No description provided.')}
                             </div>
                         </div>
-                        <div className="job-meta">
-                            <span className="tag type">{job.type}</span>
-                            <span className="meta-item"><FaMapMarkerAlt /> {job.location}</span>
-                            <span className="meta-item"><FaMoneyBillWave /> {job.salary}</span>
-                        </div>
-                        <div className="job-action">
-                            {isProject && job.project_id === user?.id && (
-                                <div className="owner-actions">
-                                    <button className="icon-action-btn edit" title="Edit Job" onClick={(e) => { e.stopPropagation(); handleEditClick(job); }}>
-                                        <FaEdit />
-                                    </button>
-                                    <button className="icon-action-btn delete" title="Delete Job" onClick={(e) => { e.stopPropagation(); handleDeleteJob(job.id); }}>
-                                        <FaTrash />
-                                    </button>
-                                </div>
-                            )}
-                            <Button variant="outline" size="sm">View</Button>
-                        </div>
-                    </div>
-                ))
-                ) : (
-                    <div className="empty-state-card">
-                        <FaBriefcase style={{ fontSize: '3rem', opacity: 0.2, marginBottom: '1rem' }} />
-                        <p>No live jobs found. {isProject ? 'Post your first job to get started!' : 'Check back soon for new roles.'}</p>
-                    </div>
-                )}
-            </div>
 
-            {/* Post Job Modal */}
-            {isPosting && (
-                <div className="modal-overlay" onClick={() => setIsPosting(false)}>
-                    <div className="modal-content" onClick={e => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <h2>{editingJob ? 'Update Role' : 'Define New Role'}</h2>
-                            <button className="close-btn" onClick={() => { setIsPosting(false); setEditingJob(null); }}><FaTimes /></button>
+                        {selectedJob.requirements && (
+                            <div className="hp-detail-section">
+                                <h4>Requirements</h4>
+                                <div className="rich-content-render">
+                                    {parseMarkdown(selectedJob.requirements)}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="hp-detail-footer">
+                            <Button
+                                variant="secondary"
+                                onClick={(e) => toggleSaveJob(selectedJob.id, e)}
+                            >
+                                {savedJobIds.includes(selectedJob.id) ? <><FaBookmark /> Saved</> : <><FaRegBookmark /> Save</>}
+                            </Button>
+                            <Button
+                                variant="primary"
+                                style={{ flex: 1 }}
+                                onClick={() => handleApplyFromCardOrDrawer(selectedJob)}
+                            >
+                                {selectedJob.external_apply_url
+                                    ? <>Apply via {selectedJob.external_platform || 'Partner'} <FaExternalLinkAlt size={12} /></>
+                                    : <>Apply Now <FaArrowRight size={12} /></>}
+                            </Button>
                         </div>
-                        <div className="modal-body">
+                    </aside>
+                </div>
+            )}
+
+            {/* Post / Edit Job Modal */}
+            {isPosting && (
+                <div className="hp-modal-overlay" onClick={() => setIsPosting(false)}>
+                    <div className="hp-modal-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="hp-modal-head">
+                            <h2>{editingJob ? 'Update Role' : 'Post a New Role'}</h2>
+                            <button type="button" className="hp-close-icon" onClick={() => { setIsPosting(false); setEditingJob(null); }}>
+                                <FaTimes />
+                            </button>
+                        </div>
+                        <div className="hp-modal-body">
                             <form onSubmit={handlePostJob}>
-                                <div className="form-group">
-                                    <label>Hiring Organization / Company / Third-Party Name *</label>
+                                <div className="hp-form-group">
+                                    <label>Hiring Organization / Company Name *</label>
                                     <input
                                         required
                                         value={newJob.company}
-                                        onChange={e => setNewJob({ ...newJob, company: e.target.value })}
-                                        placeholder="e.g. micro1, Uniswap, Polygon Labs"
+                                        onChange={(e) => setNewJob({ ...newJob, company: e.target.value })}
+                                        placeholder="e.g. Uniswap, Polygon Labs"
                                     />
-                                    <small style={{ color: '#666', fontSize: '0.75rem' }}>The name displayed to candidates (replaces your personal username).</small>
                                 </div>
 
-                                <div className="form-group" style={{ background: '#111', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #222' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: 0, cursor: 'pointer', color: '#fff' }}>
+                                <div className="hp-form-group hp-check-box">
+                                    <label>
                                         <input
                                             type="checkbox"
                                             checked={newJob.is_high_demand}
-                                            onChange={e => setNewJob({ ...newJob, is_high_demand: e.target.checked })}
-                                            style={{ width: '18px', height: '18px', accentColor: 'var(--primary-orange)' }}
+                                            onChange={(e) => setNewJob({ ...newJob, is_high_demand: e.target.checked })}
                                         />
-                                        <span>🔥 <strong>High Demand Role</strong> (show glowing badge)</span>
+                                        <span>High Demand Role (show featured badge)</span>
                                     </label>
                                 </div>
 
-                                <div className="form-group relative">
+                                <div className="hp-form-group relative">
                                     <label>Job Title *</label>
                                     <input
                                         required
                                         value={newJob.title}
-                                        onChange={e => handleTitleChange(e.target.value)}
+                                        onChange={(e) => handleTitleChange(e.target.value)}
                                         placeholder="e.g. Smart Contract Auditor"
                                         autoComplete="off"
                                     />
                                     {titleSuggestions.length > 0 && (
-                                        <div className="suggestions-dropdown">
-                                            {titleSuggestions.map(s => (
-                                                <div key={s} className="suggestion-item" onClick={() => {
-                                                    setNewJob({ ...newJob, title: s });
-                                                    setTitleSuggestions([]);
-                                                }}>{s}</div>
+                                        <div className="hp-suggestions-dropdown">
+                                            {titleSuggestions.map((s) => (
+                                                <div
+                                                    key={s}
+                                                    className="hp-suggestion-item"
+                                                    onClick={() => {
+                                                        setNewJob({ ...newJob, title: s });
+                                                        setTitleSuggestions([]);
+                                                    }}
+                                                >
+                                                    {s}
+                                                </div>
                                             ))}
                                         </div>
                                     )}
                                 </div>
-                                <div className="form-row">
-                                    <div className="form-group">
+
+                                <div className="hp-form-row">
+                                    <div className="hp-form-group">
                                         <label>Type</label>
-                                        <select value={newJob.type} onChange={e => setNewJob({ ...newJob, type: e.target.value })}>
+                                        <select value={newJob.type} onChange={(e) => setNewJob({ ...newJob, type: e.target.value })}>
                                             <option value="full-time">Full-time</option>
                                             <option value="contract">Contract</option>
                                             <option value="freelance">Freelance</option>
                                             <option value="dao">DAO Contributor</option>
                                         </select>
                                     </div>
-                                    <div className="form-group">
+                                    <div className="hp-form-group">
                                         <label>Category</label>
-                                        <select value={newJob.category} onChange={e => setNewJob({ ...newJob, category: e.target.value })}>
+                                        <select value={newJob.category} onChange={(e) => setNewJob({ ...newJob, category: e.target.value })}>
                                             <option value="DeFi">DeFi</option>
                                             <option value="NFT">NFT</option>
                                             <option value="DAO">DAO</option>
@@ -355,89 +906,76 @@ const Jobs = () => {
                                         </select>
                                     </div>
                                 </div>
-                                <div className="form-group">
-                                    <label>Location</label>
-                                    <input required value={newJob.location} onChange={e => setNewJob({ ...newJob, location: e.target.value })} placeholder="e.g. Remote / London" />
+
+                                <div className="hp-form-row">
+                                    <div className="hp-form-group">
+                                        <label>Location *</label>
+                                        <input required value={newJob.location} onChange={(e) => setNewJob({ ...newJob, location: e.target.value })} placeholder="e.g. Remote / London" />
+                                    </div>
+                                    <div className="hp-form-group">
+                                        <label>Salary / Compensation *</label>
+                                        <input required value={newJob.salary_range} onChange={(e) => setNewJob({ ...newJob, salary_range: e.target.value })} placeholder="$100k - $150k or $100/hr" />
+                                    </div>
                                 </div>
-                                <div className="form-group">
-                                    <label>Salary / Compensation</label>
-                                    <input required value={newJob.salary_range} onChange={e => setNewJob({ ...newJob, salary_range: e.target.value })} placeholder="$100k - $150k or $100/hr" />
-                                </div>
-                                <div className="form-group">
+
+                                <div className="hp-form-group">
                                     <label>Project Logo URL (Optional)</label>
-                                    <input value={newJob.logo_url} onChange={e => setNewJob({ ...newJob, logo_url: e.target.value })} placeholder="https://..." />
-                                    <small style={{ color: '#666' }}>Link to your project icon for branding.</small>
+                                    <input value={newJob.logo_url} onChange={(e) => setNewJob({ ...newJob, logo_url: e.target.value })} placeholder="https://..." />
                                 </div>
-                                <div className="form-group">
+
+                                <div className="hp-form-group">
                                     <RichTextEditor
                                         label="Role Description"
                                         required
                                         value={newJob.description}
-                                        onChange={val => setNewJob({ ...newJob, description: val })}
-                                        placeholder="What's the role about? Use the toolbar to format."
+                                        onChange={(val) => setNewJob({ ...newJob, description: val })}
+                                        placeholder="What's the role about?"
                                     />
                                 </div>
-                                <div className="form-group relative">
-                                    <label>Tags (comma separated)</label>
+
+                                <div className="hp-form-group relative">
+                                    <label>Skills / Tags (comma separated)</label>
                                     <input
                                         value={newJob.tags}
-                                        onChange={e => handleTagChange(e.target.value)}
+                                        onChange={(e) => handleTagChange(e.target.value)}
                                         placeholder="React, Solidity, Rust..."
                                         autoComplete="off"
                                     />
                                     {tagSuggestions.length > 0 && (
-                                        <div className="suggestions-dropdown">
-                                            {tagSuggestions.map(s => (
-                                                <div key={s} className="suggestion-item" onClick={() => selectTag(s)}>{s}</div>
+                                        <div className="hp-suggestions-dropdown">
+                                            {tagSuggestions.map((s) => (
+                                                <div key={s} className="hp-suggestion-item" onClick={() => selectTag(s)}>{s}</div>
                                             ))}
                                         </div>
                                     )}
                                 </div>
-                                <div className="form-group">
+
+                                <div className="hp-form-group">
                                     <RichTextEditor
                                         label="Requirements"
                                         required
                                         value={newJob.requirements}
-                                        onChange={val => setNewJob({ ...newJob, requirements: val })}
+                                        onChange={(val) => setNewJob({ ...newJob, requirements: val })}
                                         placeholder="Key skills needed..."
                                     />
                                 </div>
-                                <div className="form-group" style={{ background: '#111', padding: '1rem', borderRadius: '8px', border: '1px solid #222' }}>
-                                    <label style={{ fontSize: '1rem', fontWeight: 600, color: '#fff', marginBottom: '0.4rem', display: 'block' }}>
-                                        Third-Party Referral Application (Optional)
-                                    </label>
-                                    <p style={{ color: '#888', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                                        Leave empty if candidates should apply directly on Hiring Plug. If adding a partner job (e.g. micro1), enter the platform name and your referral link below.
-                                    </p>
-                                    <div className="form-row">
-                                        <div className="form-group" style={{ flex: 1 }}>
+
+                                <div className="hp-referral-box">
+                                    <strong>Third-Party Referral Application (Optional)</strong>
+                                    <p>Leave empty for direct Hiring Plug applications, or enter an external referral URL.</p>
+                                    <div className="hp-form-row">
+                                        <div className="hp-form-group">
                                             <label>Platform Name</label>
-                                            <input
-                                                value={newJob.external_platform}
-                                                onChange={e => setNewJob({ ...newJob, external_platform: e.target.value })}
-                                                placeholder="e.g. micro1"
-                                            />
-                                            <small style={{ color: '#666', fontSize: '0.75rem' }}>Displays as "Apply via [Platform]"</small>
+                                            <input value={newJob.external_platform} onChange={(e) => setNewJob({ ...newJob, external_platform: e.target.value })} placeholder="e.g. micro1" />
                                         </div>
-                                        <div className="form-group" style={{ flex: 2 }}>
-                                            <label>Referral / Job Apply URL</label>
-                                            <input
-                                                type="url"
-                                                value={newJob.external_apply_url}
-                                                onChange={e => setNewJob({ ...newJob, external_apply_url: e.target.value })}
-                                                placeholder="https://..."
-                                            />
-                                            <small style={{ color: '#666', fontSize: '0.75rem' }}>Where applicants will be sent. Clicks will be counted.</small>
+                                        <div className="hp-form-group">
+                                            <label>Referral / Apply URL</label>
+                                            <input type="url" value={newJob.external_apply_url} onChange={(e) => setNewJob({ ...newJob, external_apply_url: e.target.value })} placeholder="https://..." />
                                         </div>
                                     </div>
-                                    {editingJob?.clicks_count !== undefined && (
-                                        <p style={{ margin: '0.5rem 0 0', fontSize: '0.8rem', color: '#aaa' }}>
-                                            Recorded Referral Clicks: <strong style={{ color: 'var(--primary-orange)' }}>{editingJob.clicks_count || 0}</strong>
-                                        </p>
-                                    )}
                                 </div>
 
-                                <div className="modal-actions">
+                                <div className="hp-modal-actions">
                                     <Button type="button" variant="outline" onClick={() => { setIsPosting(false); setEditingJob(null); }}>Cancel</Button>
                                     <Button type="submit" variant="primary">{editingJob ? 'Update Role' : 'Publish Role'}</Button>
                                 </div>
@@ -448,253 +986,542 @@ const Jobs = () => {
             )}
 
             <style>{`
-                .jobs-page {
-                    max-width: 1000px;
+                .hp-jobs-page {
+                    max-width: 1200px;
                     margin: 0 auto;
-                }
-                .page-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    margin-bottom: 2rem;
-                }
-                .page-header h1 { font-size: 2rem; margin-bottom: 0.5rem; }
-                .page-header p { color: #888; }
-
-                .jobs-list {
                     display: flex;
                     flex-direction: column;
-                    gap: 1rem;
+                    gap: var(--space-5);
                 }
-                .job-row {
-                    background: #111;
-                    border: 1px solid #222;
-                    border-radius: 12px;
-                    padding: 1.5rem;
+
+                .hp-jobs-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-end;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                }
+                .hp-jobs-title-row {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                }
+                .hp-jobs-header h1 {
+                    margin: 0;
+                    font-size: var(--text-2xl);
+                    color: var(--color-text);
+                }
+                .hp-jobs-header p {
+                    margin: var(--space-1) 0 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-jobs-header-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                }
+
+                /* Search Toolbar */
+                .hp-search-toolbar {
+                    display: flex;
+                    gap: var(--space-3);
+                    align-items: center;
+                }
+                .hp-search-box {
+                    position: relative;
+                    flex: 1;
+                    display: flex;
+                    align-items: center;
+                }
+                .hp-search-ic {
+                    position: absolute;
+                    left: var(--space-4);
+                    color: var(--color-text-subtle);
+                    pointer-events: none;
+                }
+                .hp-search-box input {
+                    width: 100%;
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-6) + var(--space-4));
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+                }
+                .hp-search-box input::placeholder { color: var(--color-text-subtle); }
+                .hp-search-box input:focus {
+                    border-color: var(--color-primary);
+                    box-shadow: 0 0 0 3px var(--color-primary-soft);
+                }
+                .hp-mobile-filter-btn { display: none !important; }
+
+                /* Filters */
+                .hp-desktop-filters {
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-4);
+                }
+                .hp-filters-content {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: var(--space-3);
+                    align-items: end;
+                }
+                .hp-filter-group {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-1);
+                }
+                .hp-filter-group label {
+                    font-size: var(--text-xs);
+                    font-weight: 600;
+                    color: var(--color-text-subtle);
+                }
+                .hp-filter-group select,
+                .hp-filter-group input {
+                    width: 100%;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-2) var(--space-3);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    font-family: inherit;
+                }
+                .hp-filter-group select option {
+                    background: var(--color-bg);
+                    color: var(--color-text);
+                }
+                .hp-skill-pills {
+                    grid-column: 1 / -1;
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                    padding-top: var(--space-1);
+                }
+                .hp-skill-pill {
+                    padding: 4px var(--space-3);
+                    border-radius: var(--radius-full);
+                    border: 1px solid var(--color-border);
+                    background: transparent;
+                    color: var(--color-text-muted);
+                    font-size: var(--text-xs);
+                    font-weight: 600;
+                    transition: all 0.15s ease;
+                }
+                .hp-skill-pill:hover {
+                    border-color: var(--color-primary);
+                    color: var(--color-text);
+                }
+                .hp-skill-pill.active {
+                    background: var(--color-primary);
+                    border-color: var(--color-primary);
+                    color: var(--color-text);
+                }
+
+                /* Jobs Grid & Cards */
+                .hp-jobs-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-4);
+                }
+                .hp-job-card,
+                .hp-job-card-skeleton {
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-5);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                    box-shadow: var(--shadow-sm);
+                    transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+                }
+                .hp-job-card {
+                    cursor: pointer;
+                }
+                .hp-job-card:hover,
+                .hp-job-card.is-selected {
+                    border-color: var(--color-primary);
+                    transform: translateY(-2px);
+                    box-shadow: var(--shadow-md);
+                }
+                .hp-card-top {
+                    display: flex;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                }
+                .hp-company-logo {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: var(--radius);
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    color: var(--color-primary);
+                    font-size: 1.2rem;
+                    flex-shrink: 0;
+                    overflow: hidden;
+                }
+                .hp-company-logo img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                }
+                .hp-card-title-wrap {
+                    flex: 1;
+                    min-width: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                }
+                .hp-card-badges {
+                    display: flex;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
+                }
+                .hp-card-title-wrap h3 {
+                    margin: 0;
+                    font-size: var(--text-lg);
+                    color: var(--color-text);
+                    line-height: 1.25;
+                }
+                .hp-company-name {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                    font-weight: 500;
+                }
+                .hp-save-btn {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                    transition: all 0.15s ease;
+                }
+                .hp-save-btn:hover,
+                .hp-save-btn.saved {
+                    border-color: var(--color-primary);
+                    color: var(--color-primary);
+                    background: var(--color-primary-soft);
+                }
+
+                .hp-card-meta {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
+                .hp-card-meta span {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                }
+                .hp-pay-chip {
+                    color: var(--color-text) !important;
+                    font-weight: 700;
+                }
+                .hp-card-skills {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+                .hp-card-footer {
+                    margin-top: auto;
+                    padding-top: var(--space-3);
+                    border-top: 1px solid var(--color-border);
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-                    transition: all 0.2s;
-                    cursor: pointer;
+                    gap: var(--space-2);
                 }
-                .job-row:hover {
-                    border-color: var(--primary-orange);
-                    transform: translateY(-2px);
-                    background: #161616;
+                .hp-owner-btns {
+                    display: flex;
+                    gap: var(--space-1);
                 }
-                
-                .job-main { display: flex; align-items: center; gap: 1rem; flex: 2; }
-                .company-logo {
-                    width: 48px;
-                    height: 48px;
-                    background: #222;
-                    border-radius: 8px;
+
+                /* Pagination */
+                .hp-pagination {
                     display: flex;
                     align-items: center;
-                    justify-content: center;
-                    color: #666;
-                    font-size: 1.2rem;
+                    justify-content: space-between;
+                    gap: var(--space-4);
+                    flex-wrap: wrap;
+                    padding-top: var(--space-2);
                 }
-                .job-info h3 { margin: 0 0 0.3rem 0; font-size: 1.1rem; color: #fff; }
-                .company-name { color: #888; font-size: 0.9rem; margin: 0; }
-
-                .owner-actions {
+                .hp-page-info {
+                    font-size: var(--text-xs);
+                    color: var(--color-text-subtle);
+                }
+                .hp-page-controls {
                     display: flex;
-                    gap: 0.5rem;
-                    margin-right: 1rem;
+                    align-items: center;
+                    gap: var(--space-2);
                 }
-                .icon-action-btn {
-                    background: #1a1a1a;
-                    border: 1px solid #333;
-                    color: #888;
+                .hp-page-num {
                     width: 32px;
                     height: 32px;
-                    border-radius: 8px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    cursor: pointer;
-                    transition: all 0.2s;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
+                    font-size: var(--text-xs);
+                    font-weight: 600;
                 }
-                .icon-action-btn:hover {
-                    color: #fff;
-                    border-color: #555;
-                    background: #222;
-                }
-                .icon-action-btn.edit:hover {
-                    color: var(--primary-orange);
-                    border-color: var(--primary-orange);
-                    background: rgba(237, 80, 0, 0.1);
-                }
-                .icon-action-btn.delete:hover {
-                    color: #e74c3c;
-                    border-color: #e74c3c;
-                    background: rgba(231, 76, 60, 0.1);
+                .hp-page-num.active {
+                    background: var(--color-primary);
+                    border-color: var(--color-primary);
+                    color: var(--color-text);
                 }
 
-                .job-meta {
-                    flex: 2;
-                    display: flex;
-                    gap: 1.5rem;
-                    align-items: center;
-                    color: #aaa;
-                    font-size: 0.9rem;
-                }
-                .meta-item { display: flex; align-items: center; gap: 6px; }
-                .tag {
-                    padding: 4px 8px;
-                    border-radius: 4px;
-                    font-size: 0.8rem;
-                    text-transform: capitalize;
-                }
-                .tag.type { background: rgba(52, 152, 219, 0.1); color: #3498db; }
-
-                /* Modal Improvements */
-                .modal-overlay {
+                /* Detail Slide-Over Panel */
+                .hp-detail-overlay,
+                .hp-drawer-overlay,
+                .hp-modal-overlay {
                     position: fixed;
                     inset: 0;
-                    background: rgba(0,0,0,0.85);
+                    background: rgba(0, 0, 0, 0.78);
+                    backdrop-filter: blur(6px);
+                    z-index: 120;
                     display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    z-index: 2000;
-                    backdrop-filter: blur(8px);
-                    padding: 1rem;
+                    justify-content: flex-end;
                 }
-                .modal-content {
-                    background: #0a0a0a;
-                    border: 1px solid #333;
-                    border-radius: 20px;
+                .hp-modal-overlay {
+                    justify-content: center;
+                    align-items: center;
+                    padding: var(--space-4);
+                }
+                .hp-detail-panel,
+                .hp-filter-drawer {
                     width: 100%;
-                    max-width: 650px;
-                    max-height: 90vh;
+                    max-width: 540px;
+                    height: 100%;
+                    background: var(--color-bg);
+                    border-left: 1px solid var(--color-border-strong);
                     display: flex;
                     flex-direction: column;
-                    box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-                    overflow: hidden;
-                    animation: modalSlideUp 0.3s ease-out;
+                    padding: var(--space-6);
+                    gap: var(--space-5);
+                    overflow-y: auto;
+                    box-shadow: var(--shadow-md);
                 }
-                @keyframes modalSlideUp {
-                    from { transform: translateY(20px); opacity: 0; }
-                    to { transform: translateY(0); opacity: 1; }
-                }
-                .modal-header {
-                    padding: 1.5rem 2rem;
-                    border-bottom: 1px solid #1a1a1a;
+                .hp-detail-head,
+                .hp-drawer-head,
+                .hp-modal-head {
                     display: flex;
+                    align-items: flex-start;
                     justify-content: space-between;
-                    align-items: center;
+                    gap: var(--space-4);
                 }
-                .modal-header h2 { margin: 0; font-size: 1.5rem; color: #fff; }
-                .close-btn {
-                    background: transparent;
-                    border: none;
-                    color: #666;
-                    font-size: 1.2rem;
-                    cursor: pointer;
+                .hp-detail-company {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                }
+                .hp-detail-company h2 {
+                    margin: 2px 0 0;
+                    font-size: var(--text-xl);
+                    color: var(--color-text);
+                }
+                .hp-close-icon {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 50%;
-                    transition: all 0.2s;
+                    flex-shrink: 0;
                 }
-                .close-btn:hover { background: #222; color: #fff; }
+                .hp-close-icon:hover {
+                    border-color: var(--color-primary);
+                    color: var(--color-primary);
+                }
+                .hp-detail-badges {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+                .hp-detail-meta {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-4);
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                }
+                .hp-detail-meta span {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                }
+                .hp-detail-section {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                    padding-top: var(--space-4);
+                    border-top: 1px solid var(--color-border);
+                }
+                .hp-detail-section h4 {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    text-transform: uppercase;
+                    letter-spacing: 0.05em;
+                    color: var(--color-primary);
+                }
+                .hp-detail-footer {
+                    margin-top: auto;
+                    padding-top: var(--space-4);
+                    border-top: 1px solid var(--color-border);
+                    display: flex;
+                    gap: var(--space-3);
+                    position: sticky;
+                    bottom: 0;
+                    background: var(--color-bg);
+                }
 
-                .modal-body {
-                    padding: 2rem;
-                    overflow-y: auto;
-                    flex: 1;
-                }
-                
-                .form-group { margin-bottom: 1.5rem; }
-                .form-group label { display: block; margin-bottom: 0.6rem; color: #888; font-size: 0.9rem; font-weight: 500; }
-                .form-group input, .form-group select {
+                /* Modal & Form */
+                .hp-modal-card {
                     width: 100%;
-                    background: #050505;
-                    border: 1px solid #222;
-                    padding: 0.9rem;
-                    border-radius: 10px;
-                    color: white;
-                    font-size: 1rem;
-                    transition: all 0.2s;
+                    max-width: 640px;
+                    max-height: 90vh;
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius);
+                    display: flex;
+                    flex-direction: column;
+                    overflow: hidden;
+                    box-shadow: var(--shadow-md);
                 }
-                .form-group input:focus, .form-group select:focus {
-                    border-color: var(--primary-orange);
-                    background: #000;
-                    outline: none;
+                .hp-modal-head {
+                    padding: var(--space-5) var(--space-6);
+                    border-bottom: 1px solid var(--color-border);
                 }
-                .form-row { display: flex; gap: 1rem; }
-                .form-row .form-group { flex: 1; }
-                
+                .hp-modal-head h2 { margin: 0; font-size: var(--text-xl); }
+                .hp-modal-body {
+                    padding: var(--space-6);
+                    overflow-y: auto;
+                }
+                .hp-form-group {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                    margin-bottom: var(--space-4);
+                }
+                .hp-form-group label {
+                    font-size: var(--text-xs);
+                    font-weight: 600;
+                    color: var(--color-text-muted);
+                }
+                .hp-form-group input,
+                .hp-form-group select {
+                    width: 100%;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-3);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    font-family: inherit;
+                }
+                .hp-form-group select option { background: var(--color-bg); color: var(--color-text); }
+                .hp-form-row {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: var(--space-4);
+                }
+                .hp-check-box {
+                    padding: var(--space-3);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                }
+                .hp-check-box label {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    margin: 0;
+                    cursor: pointer;
+                    color: var(--color-text);
+                }
+                .hp-check-box input { width: 16px; height: 16px; accent-color: var(--color-primary); }
+                .hp-referral-box {
+                    padding: var(--space-4);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    background: var(--color-surface-elevated);
+                    margin-bottom: var(--space-4);
+                }
+                .hp-referral-box p {
+                    margin: var(--space-1) 0 var(--space-3);
+                    font-size: var(--text-xs);
+                    color: var(--color-text-muted);
+                }
+                .hp-modal-actions {
+                    display: flex;
+                    justify-content: flex-end;
+                    gap: var(--space-3);
+                }
                 .relative { position: relative; }
-                .suggestions-dropdown {
+                .hp-suggestions-dropdown {
                     position: absolute;
                     top: 100%;
                     left: 0;
                     right: 0;
-                    background: #111;
-                    border: 1px solid #333;
-                    border-radius: 10px;
-                    margin-top: 5px;
-                    z-index: 10;
-                    max-height: 200px;
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius);
+                    max-height: 160px;
                     overflow-y: auto;
-                    box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+                    z-index: 30;
                 }
-                .suggestion-item {
-                    padding: 10px 15px;
+                .hp-suggestion-item {
+                    padding: var(--space-2) var(--space-3);
+                    font-size: var(--text-sm);
                     cursor: pointer;
-                    color: #bbb;
-                    transition: all 0.2s;
                 }
-                .suggestion-item:hover { background: #222; color: var(--primary-orange); }
-
-                .modal-actions { 
-                    display: flex; 
-                    justify-content: flex-end; 
-                    gap: 1rem; 
-                    margin-top: 1rem;
-                    padding-top: 1.5rem;
-                    border-top: 1px solid #1a1a1a;
+                .hp-suggestion-item:hover {
+                    background: var(--color-primary-soft);
+                    color: var(--color-primary);
                 }
-
-                .error-alert {
-                    background: rgba(231, 76, 60, 0.1);
-                    border: 1px solid #e74c3c;
-                    padding: 1rem;
-                    border-radius: 8px;
-                    color: #e74c3c;
-                    margin-bottom: 2rem;
+                .hp-error-banner {
                     display: flex;
-                    justify-content: space-between;
                     align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-3);
+                    padding: var(--space-3) var(--space-4);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-danger);
+                    background: var(--color-danger-soft);
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                }
+                .hp-drawer-foot { margin-top: auto; padding-top: var(--space-4); }
+
+                @media (max-width: 900px) {
+                    .hp-jobs-grid { grid-template-columns: 1fr; }
                 }
 
                 @media (max-width: 768px) {
-                    .job-row { flex-direction: column; align-items: flex-start; gap: 1rem; }
-                    .job-meta { flex-wrap: wrap; gap: 1rem; }
-                    .job-action { align-self: flex-end; }
-                    .modal-content { max-height: 95vh; border-radius: 15px; }
-                    .modal-body { padding: 1.25rem; }
-                    .form-row { flex-direction: column; gap: 0; }
-                }
-
-                .empty-state-card {
-                    background: #111;
-                    border: 1px dashed #333;
-                    border-radius: 12px;
-                    padding: 4rem 2rem;
-                    text-align: center;
-                    color: #555;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
+                    .hp-desktop-filters { display: none; }
+                    .hp-mobile-filter-btn { display: inline-flex !important; }
+                    .hp-filters-content { grid-template-columns: 1fr; }
+                    .hp-form-row { grid-template-columns: 1fr; }
                 }
             `}</style>
-        </div >
+        </div>
     );
 };
 

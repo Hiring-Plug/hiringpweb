@@ -1,15 +1,74 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
-import { FaHome, FaBriefcase, FaUser, FaCog, FaSignOutAlt, FaBars, FaBell, FaComments, FaBolt, FaPlusCircle, FaArrowLeft, FaFileAlt, FaUserCircle } from 'react-icons/fa';
+import { supabase } from '../supabaseClient';
+import { calculateProfileCompletion } from '../utils/profileCompletion';
+import {
+    FaHome,
+    FaBriefcase,
+    FaUser,
+    FaCog,
+    FaSignOutAlt,
+    FaBars,
+    FaComments,
+    FaBolt,
+    FaPlusCircle,
+    FaArrowLeft,
+    FaFileAlt,
+    FaSearch,
+    FaChevronLeft,
+    FaChevronRight,
+    FaChevronDown,
+} from 'react-icons/fa';
 import NotificationBell from './NotificationBell';
+import Badge from './Badge';
 
 const DashboardLayout = () => {
     const { user, signOut } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
-    const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-    const role = user?.user_metadata?.role || 'talent'; // Default to talent if undefined
+
+    const [isCollapsed, setIsCollapsed] = useState(false);
+    const [isMobileOpen, setIsMobileOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [isAvatarMenuOpen, setIsAvatarMenuOpen] = useState(false);
+    const [profileData, setProfileData] = useState(null);
+
+    const avatarMenuRef = useRef(null);
+    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+
+    // Fetch profile for sidebar completion card & avatar
+    useEffect(() => {
+        if (!user?.id || !supabase) return;
+        let cancelled = false;
+        const fetchProfile = async () => {
+            try {
+                const { data } = await supabase
+                    .from('profiles')
+                    .select('*')
+                    .eq('id', user.id)
+                    .maybeSingle();
+                if (!cancelled) setProfileData(data || null);
+            } catch {
+                // Non-blocking
+            }
+        };
+        fetchProfile();
+        return () => {
+            cancelled = true;
+        };
+    }, [user?.id, location.pathname]);
+
+    // Close avatar dropdown on outside click
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (avatarMenuRef.current && !avatarMenuRef.current.contains(e.target)) {
+                setIsAvatarMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const handleSignOut = async () => {
         try {
@@ -21,109 +80,258 @@ const DashboardLayout = () => {
         }
     };
 
+    const handleSearchSubmit = (e) => {
+        e.preventDefault();
+        const q = searchQuery.trim();
+        navigate(q ? `/app/jobs?q=${encodeURIComponent(q)}` : '/app/jobs');
+    };
+
     const navItems = role === 'project' ? [
-        { path: '/app/dashboard', icon: <FaHome />, label: 'Overview' },
-        { path: '/app/jobs', icon: <FaPlusCircle />, label: 'Manage Jobs' },
-        { path: '/app/applications', icon: <FaUser />, label: 'Applicants' },
-        { path: '/app/messages', icon: <FaComments />, label: 'Messages' },
-        { path: '/app/profile', icon: <FaBriefcase />, label: 'Company Profile' },
-        { path: '/app/settings', icon: <FaCog />, label: 'Settings' },
+        { path: '/app/dashboard', icon: <FaHome />, label: 'Overview', mobileLabel: 'Home' },
+        { path: '/app/jobs', icon: <FaPlusCircle />, label: 'Manage Jobs', mobileLabel: 'Jobs' },
+        { path: '/app/applications', icon: <FaUser />, label: 'Applicants', mobileLabel: 'Apps' },
+        { path: '/app/messages', icon: <FaComments />, label: 'Messages', mobileLabel: 'Chat' },
+        { path: '/app/profile', icon: <FaBriefcase />, label: 'Company Profile', mobileLabel: 'Profile' },
+        { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
     ] : [
-        { path: '/app/dashboard', icon: <FaHome />, label: 'Overview' },
-        { path: '/app/jobs', icon: <FaBriefcase />, label: 'Find Work' },
-        { path: '/app/applications', icon: <FaFileAlt />, label: 'My Applications' },
-        { path: '/app/messages', icon: <FaComments />, label: 'Messages' },
-        { path: '/app/profile', icon: <FaUser />, label: 'My Profile' },
-        { path: '/app/settings', icon: <FaCog />, label: 'Settings' },
+        { path: '/app/dashboard', icon: <FaHome />, label: 'Overview', mobileLabel: 'Home' },
+        { path: '/app/jobs', icon: <FaBriefcase />, label: 'Find Work', mobileLabel: 'Jobs' },
+        { path: '/app/applications', icon: <FaFileAlt />, label: 'My Applications', mobileLabel: 'Apps' },
+        { path: '/app/messages', icon: <FaComments />, label: 'Messages', mobileLabel: 'Chat' },
+        { path: '/app/profile', icon: <FaUser />, label: 'My Profile', mobileLabel: 'Profile' },
+        { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
     ];
 
-    const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
+    const mobileBottomItems = navItems.slice(0, 5);
 
-    // Get current page title for Breadcrumb
     const getPageTitle = () => {
-        const current = navItems.find(item => item.path === location.pathname);
+        const current = navItems.find((item) => location.pathname.startsWith(item.path));
         return current ? current.label : 'Dashboard';
     };
 
+    const username = profileData?.username || user?.user_metadata?.username || 'User';
+    const avatarUrl = profileData?.avatar_url || user?.user_metadata?.avatar_url;
+    const { percentage: completionPct } = calculateProfileCompletion(profileData, role);
+    const isOnboardingComplete =
+        user?.user_metadata?.onboarding_completed === true ||
+        profileData?.custom_metrics?.onboarding?.completed === true;
+    const showCompletionCard = completionPct < 100;
+
     return (
-        <div className="dashboard-layout">
-            {/* Sidebar */}
-            {/* Mobile Overlay */}
+        <div className="hp-shell">
+            {/* Mobile Drawer Overlay */}
             <div
-                className={`mobile-overlay ${isSidebarOpen ? 'open' : ''}`}
-                onClick={() => setIsSidebarOpen(false)}
+                className={`hp-mobile-overlay ${isMobileOpen ? 'open' : ''}`}
+                onClick={() => setIsMobileOpen(false)}
             />
-            <aside className={`sidebar ${isSidebarOpen ? 'open' : 'closed'}`}>
-                <div className="sidebar-header">
-                    <div className="logo">
-                        H<span className="accent">P</span> <span className="logo-text">Console</span>
+
+            {/* Sidebar */}
+            <aside className={`hp-sidebar ${isCollapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}>
+                <div className="hp-sidebar-header">
+                    <div className="hp-brand" onClick={() => navigate('/app/dashboard')}>
+                        <span className="hp-brand-mark">HP</span>
+                        {!isCollapsed && <span className="hp-brand-text">Hiring Plug</span>}
                     </div>
+                    <button
+                        type="button"
+                        className="hp-collapse-btn"
+                        onClick={() => setIsCollapsed((prev) => !prev)}
+                        aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    >
+                        {isCollapsed ? <FaChevronRight size={12} /> : <FaChevronLeft size={12} />}
+                    </button>
                 </div>
 
-                <nav className="sidebar-nav">
+                <nav className="hp-sidebar-nav" aria-label="Primary navigation">
                     {navItems.map((item) => (
                         <NavLink
                             key={item.path}
                             to={item.path}
-                            className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                            onClick={() => setIsSidebarOpen(false)}
+                            className={({ isActive }) => `hp-nav-item ${isActive ? 'active' : ''}`}
+                            onClick={() => setIsMobileOpen(false)}
+                            title={isCollapsed ? item.label : undefined}
                         >
-                            <span className="icon">{item.icon}</span>
-                            <span className="label">{item.label}</span>
+                            <span className="hp-nav-icon">{item.icon}</span>
+                            {!isCollapsed && <span className="hp-nav-label">{item.label}</span>}
                         </NavLink>
                     ))}
                 </nav>
 
-                <div className="sidebar-footer">
-                    <button onClick={() => { setIsSidebarOpen(false); navigate('/'); }} className="nav-item back-home-btn">
-                        <span className="icon"><FaArrowLeft /></span>
-                        <span className="label">Back to Website</span>
-                    </button>
-                    <div className="footer-divider"></div>
-                    <button onClick={() => { setIsSidebarOpen(false); handleSignOut(); }} className="nav-item logout-btn">
-                        <span className="icon"><FaSignOutAlt /></span>
-                        <span className="label">Sign Out</span>
-                    </button>
-                    <div className="user-mini-profile">
-                        <div className="avatar">
-                            {user?.user_metadata?.username?.charAt(0).toUpperCase() || 'U'}
-                        </div>
-                        <div className="user-info">
-                            <span className="username">{user?.user_metadata?.username || 'User'}</span>
-                            <span className="role-badge">Member</span>
-                        </div>
+                {/* Sidebar Profile Completion Card (when < 100%) */}
+                {showCompletionCard && (
+                    <div className="hp-sidebar-completion-wrap">
+                        {isCollapsed ? (
+                            <button
+                                type="button"
+                                className="hp-completion-mini"
+                                onClick={() => navigate(isOnboardingComplete ? '/app/settings' : '/onboarding')}
+                                title={`Profile ${completionPct}% complete`}
+                            >
+                                {completionPct}%
+                            </button>
+                        ) : (
+                            <div
+                                className="hp-completion-card"
+                                onClick={() => {
+                                    setIsMobileOpen(false);
+                                    navigate(isOnboardingComplete ? '/app/settings' : '/onboarding');
+                                }}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        navigate(isOnboardingComplete ? '/app/settings' : '/onboarding');
+                                    }
+                                }}
+                            >
+                                <div className="hp-completion-head">
+                                    <span>Profile Completion</span>
+                                    <Badge variant="orange">{completionPct}%</Badge>
+                                </div>
+                                <div className="hp-completion-track">
+                                    <div className="hp-completion-fill" style={{ width: `${completionPct}%` }} />
+                                </div>
+                                <span className="hp-completion-cta">
+                                    {isOnboardingComplete ? 'Finish in Settings →' : 'Resume Onboarding →'}
+                                </span>
+                            </div>
+                        )}
                     </div>
+                )}
+
+                <div className="hp-sidebar-footer">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsMobileOpen(false);
+                            navigate('/');
+                        }}
+                        className="hp-nav-item"
+                        title={isCollapsed ? 'Back to Website' : undefined}
+                    >
+                        <span className="hp-nav-icon"><FaArrowLeft /></span>
+                        {!isCollapsed && <span className="hp-nav-label">Back to Website</span>}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsMobileOpen(false);
+                            handleSignOut();
+                        }}
+                        className="hp-nav-item hp-logout-item"
+                        title={isCollapsed ? 'Sign Out' : undefined}
+                    >
+                        <span className="hp-nav-icon"><FaSignOutAlt /></span>
+                        {!isCollapsed && <span className="hp-nav-label">Sign Out</span>}
+                    </button>
                 </div>
             </aside>
 
             {/* Main Content */}
-            <main className="main-content">
+            <main className="hp-main">
                 {/* Topbar */}
-                <header className="topbar">
-                    <div className="topbar-left">
-                        <button className="toggle-btn" onClick={toggleSidebar}>
+                <header className="hp-topbar">
+                    <div className="hp-topbar-left">
+                        <button
+                            type="button"
+                            className="hp-mobile-menu-btn"
+                            onClick={() => setIsMobileOpen(true)}
+                            aria-label="Open menu"
+                        >
                             <FaBars />
                         </button>
-                        <div className="breadcrumbs">
-                            <span className="crumb-root">App</span> / <span className="crumb-page">{getPageTitle()}</span>
+                        <div className="hp-breadcrumbs">
+                            <span className="hp-crumb-root">App</span>
+                            <span className="hp-crumb-sep">/</span>
+                            <span className="hp-crumb-page">{getPageTitle()}</span>
                         </div>
                     </div>
-                    <div className="topbar-right">
-                        <div className="env-badge">
-                            <span className="dot"></span> Production
-                        </div>
+
+                    {/* Topbar Search */}
+                    <form className="hp-topbar-search" onSubmit={handleSearchSubmit}>
+                        <FaSearch className="hp-search-icon" />
+                        <input
+                            type="search"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder={role === 'project' ? 'Search jobs or talent...' : 'Search jobs, skills, protocols...'}
+                            aria-label="Search"
+                        />
+                    </form>
+
+                    {/* Topbar Right: Notifications & Avatar Menu */}
+                    <div className="hp-topbar-right">
                         <NotificationBell />
+
+                        <div className="hp-avatar-menu-wrap" ref={avatarMenuRef}>
+                            <button
+                                type="button"
+                                className="hp-avatar-trigger"
+                                onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
+                                aria-expanded={isAvatarMenuOpen}
+                            >
+                                <div className="hp-avatar-circle">
+                                    {avatarUrl ? (
+                                        <img src={avatarUrl} alt={username} />
+                                    ) : (
+                                        username.charAt(0).toUpperCase()
+                                    )}
+                                </div>
+                                <span className="hp-avatar-name">{username}</span>
+                                <FaChevronDown size={11} className="hp-avatar-caret" />
+                            </button>
+
+                            {isAvatarMenuOpen && (
+                                <div className="hp-avatar-dropdown">
+                                    <div className="hp-dropdown-user">
+                                        <strong>@{username}</strong>
+                                        <Badge variant="orange">{role}</Badge>
+                                    </div>
+                                    <div className="hp-dropdown-divider" />
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsAvatarMenuOpen(false);
+                                            navigate('/app/profile');
+                                        }}
+                                    >
+                                        <FaUser /> My Profile
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsAvatarMenuOpen(false);
+                                            navigate('/app/settings');
+                                        }}
+                                    >
+                                        <FaCog /> Settings
+                                    </button>
+                                    <div className="hp-dropdown-divider" />
+                                    <button
+                                        type="button"
+                                        className="danger"
+                                        onClick={() => {
+                                            setIsAvatarMenuOpen(false);
+                                            handleSignOut();
+                                        }}
+                                    >
+                                        <FaSignOutAlt /> Sign Out
+                                    </button>
+                                </div>
+                            )}
+                        </div>
                     </div>
                 </header>
 
-                {/* Page Content */}
-                <div className="content-scrollable">
+                {/* Scrollable Page Content */}
+                <div className="hp-content-scrollable">
                     {user?.email?.endsWith('@wallet.local') && (
-                        <div className="security-banner">
-                            <FaBolt className="banner-icon" />
+                        <div className="hp-security-banner">
+                            <FaBolt className="hp-banner-icon" />
                             <span>
-                                <strong>Secure your account:</strong> Please add an email address and password in 
-                                <NavLink to="/app/settings" className="banner-link"> Settings</NavLink> to ensure you can recover your account.
+                                <strong>Secure your account:</strong> Add an email address and password in{' '}
+                                <NavLink to="/app/settings" className="hp-banner-link">Settings</NavLink> to recover your account anytime.
                             </span>
                         </div>
                     )}
@@ -131,259 +339,491 @@ const DashboardLayout = () => {
                 </div>
             </main>
 
+            {/* Mobile Bottom Navigation */}
+            <nav className="hp-mobile-bottom-nav" aria-label="Mobile navigation">
+                {mobileBottomItems.map((item) => (
+                    <NavLink
+                        key={item.path}
+                        to={item.path}
+                        className={({ isActive }) => `hp-bottom-link ${isActive ? 'active' : ''}`}
+                    >
+                        <span className="hp-bottom-icon">{item.icon}</span>
+                        <span className="hp-bottom-label">{item.mobileLabel}</span>
+                    </NavLink>
+                ))}
+            </nav>
+
             <style>{`
-                .dashboard-layout {
+                .hp-shell {
                     display: flex;
                     height: 100vh;
-                    background: #000;
-                    color: #fff;
+                    background: var(--color-bg);
+                    color: var(--color-text);
                     overflow: hidden;
                 }
 
-                /* Sidebar */
-                .sidebar {
-                    width: 260px;
-                    background: #0a0a0a;
-                    border-right: 1px solid #222;
-                    display: flex;
-                    flex-direction: column;
-                    transition: width 0.3s ease;
-                    flex-shrink: 0;
-                }
-                .sidebar.closed {
-                    width: 80px;
-                }
-                .sidebar.closed .logo-text,
-                .sidebar.closed .label,
-                .sidebar.closed .user-info {
+                .hp-mobile-overlay {
                     display: none;
                 }
-                .sidebar.closed .sidebar-header {
-                    justify-content: center;
-                }
 
-                .sidebar-header {
-                    height: 64px;
-                    display: flex;
-                    align-items: center;
-                    padding: 0 1.5rem;
-                    border-bottom: 1px solid #1a1a1a;
-                }
-                .logo {
-                    font-size: 1.2rem;
-                    font-weight: 700;
-                    letter-spacing: -0.02em;
-                }
-                .accent { color: var(--primary-orange); }
-
-                .sidebar-nav {
-                    flex: 1;
-                    padding: 1.5rem 1rem;
+                /* Sidebar */
+                .hp-sidebar {
+                    width: 260px;
+                    background: var(--color-surface);
+                    border-right: 1px solid var(--color-border);
                     display: flex;
                     flex-direction: column;
-                    gap: 0.5rem;
-                }
-
-                .nav-item {
-                    display: flex;
-                    align-items: center;
-                    gap: 1rem;
-                    padding: 0.8rem 1rem;
-                    border-radius: 8px;
-                    color: #888;
-                    text-decoration: none;
-                    transition: all 0.2s;
-                    border: 1px solid transparent;
-                    background: none;
-                    cursor: pointer;
-                    font-size: 0.95rem;
-                    width: 100%;
-                }
-                .nav-item:hover {
-                    background: #111;
-                    color: #fff;
-                }
-                .nav-item.active {
-                    background: #161616;
-                    color: #fff;
-                    border-color: #333;
-                }
-                .nav-item .icon {
-                    font-size: 1.1rem;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                }
-
-                .sidebar-footer {
-                    padding: 1rem;
-                    border-top: 1px solid #1a1a1a;
-                }
-                .user-mini-profile {
-                    display: flex;
-                    align-items: center;
-                    gap: 1rem;
-                    margin-top: 1rem;
-                    padding: 0.5rem;
-                }
-                .avatar {
-                    width: 32px;
-                    height: 32px;
-                    background: linear-gradient(135deg, #111, #222);
-                    border: 1px solid #333;
-                    border-radius: 50%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-weight: 600;
-                    color: var(--primary-orange);
+                    transition: width 0.22s ease, transform 0.22s ease;
                     flex-shrink: 0;
+                    z-index: 40;
                 }
-                .user-info {
-                    display: flex;
-                    flex-direction: column;
+                .hp-sidebar.collapsed {
+                    width: 78px;
                 }
-                .username {
-                    font-size: 0.9rem;
-                    font-weight: 500;
-                }
-                .role-badge {
-                    font-size: 0.7rem;
-                    color: #666;
-                    text-transform: uppercase;
-                }
-
-                /* Main Content */
-                .main-content {
-                    flex: 1;
-                    display: flex;
-                    flex-direction: column;
-                    background: #000;
-                }
-
-                /* Topbar */
-                .topbar {
+                .hp-sidebar-header {
                     height: 64px;
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-                    padding: 0 1.5rem;
-                    border-bottom: 1px solid #1a1a1a;
-                    background: #0a0a0a;
+                    padding: 0 var(--space-4);
+                    border-bottom: 1px solid var(--color-border);
                 }
-                .topbar-left {
+                .hp-sidebar.collapsed .hp-sidebar-header {
+                    justify-content: center;
+                    padding: 0 var(--space-2);
+                    gap: var(--space-1);
+                }
+                .hp-brand {
                     display: flex;
                     align-items: center;
-                    gap: 1.5rem;
-                }
-                .toggle-btn {
-                    background: none;
-                    border: none;
-                    color: #888;
+                    gap: var(--space-3);
                     cursor: pointer;
-                    font-size: 1.1rem;
                 }
-                .breadcrumbs {
-                    color: #666;
-                    font-size: 0.9rem;
-                }
-                .crumb-page {
-                    color: #fff;
-                    font-weight: 500;
-                }
-
-                .topbar-right {
+                .hp-brand-mark {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: var(--radius);
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    font-weight: 800;
+                    font-size: var(--text-sm);
                     display: flex;
                     align-items: center;
-                    gap: 1.5rem;
-                }
-                .env-badge {
-                    display: flex;
-                    align-items: center;
-                    gap: 0.5rem;
-                    font-size: 0.8rem;
-                    padding: 4px 10px;
-                    background: #111;
-                    border: 1px solid #333;
-                    border-radius: 50px;
-                    color: #aaa;
-                }
-                .dot {
-                    width: 6px;
-                    height: 6px;
-                    background: #4cd137;
-                    border-radius: 50%;
-                    box-shadow: 0 0 5px #4cd137;
-                }
-                .icon-btn {
-                    background: none;
-                    border: none;
-                    color: #888;
-                    cursor: pointer;
-                    font-size: 1.1rem;
-                    transition: color 0.2s;
-                }
-                .icon-btn:hover { color: #fff; }
-
-                /* Page Content */
-                .content-scrollable {
-                    flex: 1;
-                    padding: 1.5rem;
-                    overflow-y: auto;
-                }
-
-                .security-banner {
-                    background: rgba(237, 80, 0, 0.1);
-                    border: 1px solid rgba(237, 80, 0, 0.3);
-                    border-radius: 12px;
-                    padding: 12px 1.5rem;
-                    margin-bottom: 1.5rem;
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                    font-size: 0.9rem;
-                    color: #fff;
-                    animation: slideIn 0.3s ease-out;
-                }
-
-                .banner-icon {
-                    color: var(--primary-orange);
+                    justify-content: center;
+                    box-shadow: var(--shadow-glow);
                     flex-shrink: 0;
                 }
-
-                .banner-link {
-                    color: var(--primary-orange);
-                    text-decoration: underline;
-                    font-weight: 600;
+                .hp-brand-text {
+                    font-size: var(--text-base);
+                    font-weight: 700;
+                    letter-spacing: -0.02em;
+                    white-space: nowrap;
+                }
+                .hp-collapse-btn {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-text-muted);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    transition: all 0.18s ease;
+                }
+                .hp-collapse-btn:hover {
+                    border-color: var(--color-primary);
+                    color: var(--color-primary);
                 }
 
-                @keyframes slideIn {
-                    from { opacity: 0; transform: translateY(-10px); }
-                    to { opacity: 1; transform: translateY(0); }
+                .hp-sidebar-nav {
+                    flex: 1;
+                    padding: var(--space-4) var(--space-3);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-1);
+                    overflow-y: auto;
+                }
+                .hp-nav-item {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    padding: var(--space-3) var(--space-3);
+                    border-radius: var(--radius);
+                    color: var(--color-text-muted);
+                    font-size: var(--text-sm);
+                    font-weight: 500;
+                    width: 100%;
+                    transition: all 0.18s ease;
+                    border: 1px solid transparent;
+                }
+                .hp-sidebar.collapsed .hp-nav-item {
+                    justify-content: center;
+                    padding: var(--space-3) var(--space-2);
+                }
+                .hp-nav-item:hover {
+                    background: var(--color-surface-elevated);
+                    color: var(--color-text);
+                }
+                .hp-nav-item.active {
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    font-weight: 600;
+                    box-shadow: var(--shadow-glow);
+                }
+                .hp-nav-icon {
+                    font-size: var(--text-base);
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                }
+                .hp-nav-label {
+                    white-space: nowrap;
+                }
+                .hp-logout-item:hover {
+                    color: var(--color-danger);
+                    background: var(--color-danger-soft);
+                }
+
+                /* Sidebar Profile Completion Card */
+                .hp-sidebar-completion-wrap {
+                    padding: 0 var(--space-3) var(--space-3);
+                }
+                .hp-completion-card {
+                    background: var(--color-surface-white);
+                    border: 1px solid var(--color-surface-white);
+                    border-radius: var(--radius);
+                    padding: var(--space-3);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                    cursor: pointer;
+                    box-shadow: var(--shadow-sm);
+                    transition: transform 0.2s ease, box-shadow 0.2s ease;
+                }
+                .hp-completion-card:hover {
+                    transform: translateY(-1px);
+                    box-shadow: var(--shadow-md);
+                }
+                .hp-completion-head {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    font-size: var(--text-xs);
+                    font-weight: 700;
+                    color: var(--color-text-on-white);
+                }
+                .hp-completion-track {
+                    height: 6px;
+                    background: rgba(0, 0, 0, 0.12);
+                    border-radius: var(--radius-full);
+                    overflow: hidden;
+                }
+                .hp-completion-fill {
+                    height: 100%;
+                    background: var(--color-primary);
+                    border-radius: var(--radius-full);
+                    transition: width 0.25s ease;
+                }
+                .hp-completion-cta {
+                    font-size: var(--text-xs);
+                    color: var(--color-primary);
+                    font-weight: 700;
+                }
+                .hp-completion-mini {
+                    width: 100%;
+                    padding: var(--space-2) 0;
+                    border-radius: var(--radius);
+                    background: var(--color-surface-white);
+                    border: 1px solid var(--color-surface-white);
+                    color: var(--color-text-on-white);
+                    font-size: var(--text-xs);
+                    font-weight: 800;
+                }
+
+                .hp-sidebar-footer {
+                    padding: var(--space-3);
+                    border-top: 1px solid var(--color-border);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-1);
+                }
+
+                /* Main & Topbar */
+                .hp-main {
+                    flex: 1;
+                    display: flex;
+                    flex-direction: column;
+                    min-width: 0;
+                    background: var(--color-bg);
+                }
+                .hp-topbar {
+                    height: 64px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-4);
+                    padding: 0 var(--space-6);
+                    border-bottom: 1px solid var(--color-border);
+                    background: var(--color-surface);
+                }
+                .hp-topbar-left {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    min-width: 0;
+                }
+                .hp-mobile-menu-btn {
+                    display: none;
+                    color: var(--color-text);
+                    font-size: var(--text-lg);
+                    padding: var(--space-2);
+                    border-radius: var(--radius);
+                }
+                .hp-breadcrumbs {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    font-size: var(--text-sm);
+                    white-space: nowrap;
+                }
+                .hp-crumb-root { color: var(--color-text-subtle); }
+                .hp-crumb-sep { color: var(--color-text-subtle); }
+                .hp-crumb-page { color: var(--color-text); font-weight: 600; }
+
+                .hp-topbar-search {
+                    position: relative;
+                    flex: 1;
+                    max-width: 380px;
+                    display: flex;
+                    align-items: center;
+                }
+                .hp-search-icon {
+                    position: absolute;
+                    left: var(--space-3);
+                    color: var(--color-text-subtle);
+                    font-size: var(--text-sm);
+                    pointer-events: none;
+                }
+                .hp-topbar-search input {
+                    width: 100%;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-2) var(--space-4) var(--space-2) calc(var(--space-6) + var(--space-3));
+                    color: var(--color-text);
+                    font-size: var(--text-sm);
+                    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+                }
+                .hp-topbar-search input::placeholder {
+                    color: var(--color-text-subtle);
+                }
+                .hp-topbar-search input:focus {
+                    border-color: var(--color-primary);
+                    box-shadow: 0 0 0 3px var(--color-primary-soft);
+                }
+
+                .hp-topbar-right {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-4);
+                }
+
+                /* Avatar Menu */
+                .hp-avatar-menu-wrap {
+                    position: relative;
+                }
+                .hp-avatar-trigger {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+                    border-radius: var(--radius);
+                    border: 1px solid var(--color-surface-white);
+                    background: var(--color-surface-white);
+                    color: var(--color-text-on-white);
+                    transition: transform 0.18s ease, box-shadow 0.18s ease;
+                }
+                .hp-avatar-trigger:hover {
+                    transform: translateY(-1px);
+                    box-shadow: var(--shadow-sm);
+                }
+                .hp-avatar-circle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: var(--radius-full);
+                    background: var(--color-primary);
+                    color: var(--color-text);
+                    font-weight: 700;
+                    font-size: var(--text-xs);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    overflow: hidden;
+                }
+                .hp-avatar-circle img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                }
+                .hp-avatar-name {
+                    font-size: var(--text-sm);
+                    font-weight: 700;
+                    max-width: 110px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+                .hp-avatar-caret {
+                    color: var(--color-text-on-white);
+                }
+                .hp-avatar-dropdown {
+                    position: absolute;
+                    top: calc(100% + var(--space-2));
+                    right: 0;
+                    width: 210px;
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius);
+                    box-shadow: var(--shadow-md);
+                    padding: var(--space-2);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-1);
+                    z-index: 60;
+                }
+                .hp-dropdown-user {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    padding: var(--space-2);
+                    font-size: var(--text-sm);
+                }
+                .hp-dropdown-divider {
+                    height: 1px;
+                    background: var(--color-border);
+                    margin: var(--space-1) 0;
+                }
+                .hp-avatar-dropdown button {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    width: 100%;
+                    padding: var(--space-2) var(--space-3);
+                    border-radius: var(--radius-sm);
+                    color: var(--color-text-muted);
+                    font-size: var(--text-sm);
+                    text-align: left;
+                    transition: all 0.15s ease;
+                }
+                .hp-avatar-dropdown button:hover {
+                    background: var(--color-surface-elevated);
+                    color: var(--color-text);
+                }
+                .hp-avatar-dropdown button.danger:hover {
+                    background: var(--color-danger-soft);
+                    color: var(--color-danger);
+                }
+
+                /* Content Area */
+                .hp-content-scrollable {
+                    flex: 1;
+                    padding: var(--space-6);
+                    overflow-y: auto;
+                }
+                .hp-security-banner {
+                    background: var(--color-primary-soft);
+                    border: 1px solid var(--color-primary-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-3) var(--space-4);
+                    margin-bottom: var(--space-6);
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-3);
+                    font-size: var(--text-sm);
+                    color: var(--color-text);
+                }
+                .hp-banner-icon { color: var(--color-primary); flex-shrink: 0; }
+                .hp-banner-link { color: var(--color-primary); text-decoration: underline; font-weight: 600; }
+
+                /* Mobile Bottom Nav */
+                .hp-mobile-bottom-nav {
+                    display: none;
                 }
 
                 @media (max-width: 768px) {
-                    .sidebar {
+                    .hp-mobile-overlay.open {
+                        display: block;
                         position: fixed;
-                        z-index: 1100;
-                        height: 100%;
-                        width: 260px;
-                        transform: translateX(-100%);
+                        inset: 0;
+                        background: rgba(0, 0, 0, 0.72);
+                        backdrop-filter: blur(4px);
+                        z-index: 90;
                     }
-                    .sidebar.open {
+                    .hp-sidebar {
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        bottom: 0;
+                        width: 260px !important;
+                        transform: translateX(-100%);
+                        z-index: 100;
+                    }
+                    .hp-sidebar.mobile-open {
                         transform: translateX(0);
                     }
-                    .topbar {
-                        padding: 0 1rem;
-                    }
-                    .content-scrollable {
-                        padding: 1rem;
-                    }
-                    .breadcrumbs {
+                    .hp-collapse-btn {
                         display: none;
                     }
-                    .env-badge {
+                    .hp-mobile-menu-btn {
+                        display: inline-flex;
+                    }
+                    .hp-topbar {
+                        padding: 0 var(--space-4);
+                        gap: var(--space-2);
+                    }
+                    .hp-breadcrumbs,
+                    .hp-avatar-name,
+                    .hp-avatar-caret {
                         display: none;
+                    }
+                    .hp-topbar-search {
+                        max-width: none;
+                        min-width: 0;
+                    }
+                    .hp-content-scrollable {
+                        padding: var(--space-4);
+                        padding-bottom: 84px;
+                    }
+                    .hp-mobile-bottom-nav {
+                        position: fixed;
+                        left: 0;
+                        right: 0;
+                        bottom: 0;
+                        height: 64px;
+                        background: var(--color-surface);
+                        border-top: 1px solid var(--color-border);
+                        display: grid;
+                        grid-template-columns: repeat(5, 1fr);
+                        z-index: 50;
+                    }
+                    .hp-bottom-link {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 3px;
+                        color: var(--color-text-subtle);
+                        font-size: 0.7rem;
+                        font-weight: 500;
+                        transition: color 0.15s ease;
+                    }
+                    .hp-bottom-icon {
+                        font-size: 1.05rem;
+                    }
+                    .hp-bottom-link.active {
+                        color: var(--color-primary);
+                        font-weight: 700;
                     }
                 }
             `}</style>
