@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaMapMarkerAlt, FaClock, FaMoneyBillWave, FaExternalLinkAlt, FaFire } from 'react-icons/fa';
+import { FaMapMarkerAlt, FaClock, FaMoneyBillWave, FaExternalLinkAlt, FaFire, FaCheckCircle } from 'react-icons/fa';
 import { parseMarkdown } from '../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../utils/jobTracking';
+import { savePendingApply } from '../utils/pendingApply';
+import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import Modal from '../components/Modal';
 import SEO from '../components/SEO';
@@ -17,6 +19,21 @@ const Projects = () => {
     const navigate = useNavigate();
     const [filter, setFilter] = useState('All');
     const [selectedJob, setSelectedJob] = useState(null);
+    const [appliedJobIds, setAppliedJobIds] = useState([]);
+
+    useEffect(() => {
+        if (!user?.id || !supabase) {
+            setAppliedJobIds([]);
+            return;
+        }
+        supabase
+            .from('applications')
+            .select('job_id')
+            .eq('applicant_id', user.id)
+            .then(({ data }) => {
+                if (data) setAppliedJobIds(data.map((r) => String(r.job_id)));
+            });
+    }, [user?.id]);
 
     const renderLogo = (job) => {
         if (job.logoUrl) {
@@ -37,8 +54,22 @@ const Projects = () => {
     const filteredProjects = filter === 'All' ? sortedProjects : sortedProjects.filter(p => p.category === filter);
 
 
+    const redirectToAuthForApply = (job) => {
+        savePendingApply({
+            jobId: job.id,
+            sourcePath: '/projects',
+            isExternal: !!job.external_apply_url,
+            externalUrl: job.external_apply_url || null,
+        });
+        navigate(`/login?next=${encodeURIComponent(`/app/jobs/${job.id}?apply=1`)}`);
+    };
+
     const handleExternalApply = (job) => {
         if (!job?.external_apply_url) return;
+        if (!user) {
+            redirectToAuthForApply(job);
+            return;
+        }
         trackJobReferralClick(job.id, job.clicks_count);
         openExternalJobUrl(job.external_apply_url);
     };
@@ -50,10 +81,10 @@ const Projects = () => {
             return;
         }
         if (!user) {
-            navigate('/login');
+            redirectToAuthForApply(selectedJob);
             return;
         }
-        navigate(`/app/jobs/${selectedJob.id}`);
+        navigate(`/app/jobs/${selectedJob.id}?apply=1`);
     };
 
     return (
@@ -188,7 +219,11 @@ const Projects = () => {
                         </div>
 
                         <div className="modal-application">
-                            {selectedJob.external_apply_url ? (
+                            {appliedJobIds.includes(String(selectedJob.id)) ? (
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '0.9rem', borderRadius: '8px', background: 'rgba(34, 197, 94, 0.14)', border: '1px solid rgba(34, 197, 94, 0.35)', color: '#22c55e', fontWeight: 700 }}>
+                                    <FaCheckCircle /> Applied
+                                </div>
+                            ) : selectedJob.external_apply_url ? (
                                 <div className="external-apply-wrapper" style={{ textAlign: 'center', padding: '1rem 0' }}>
                                     <Button
                                         variant="primary"
@@ -204,11 +239,13 @@ const Projects = () => {
                                             width: '100%'
                                         }}
                                     >
-                                        <span>Apply via {selectedJob.external_platform || 'Partner Platform'}</span>
+                                        <span>{user ? `Apply via ${selectedJob.external_platform || 'Partner Platform'}` : 'Sign in to Apply'}</span>
                                         <FaExternalLinkAlt />
                                     </Button>
                                     <p style={{ marginTop: '0.8rem', color: '#888', fontSize: '0.85rem' }}>
-                                        You will be redirected to {selectedJob.external_platform || 'the partner website'} to complete your application.
+                                        {user
+                                            ? `You will be redirected to ${selectedJob.external_platform || 'the partner website'} to complete your application.`
+                                            : 'Sign in to apply for this job and continue to the partner listing.'}
                                     </p>
                                 </div>
                             ) : (
@@ -218,7 +255,7 @@ const Projects = () => {
                                             ? 'Sample Listing (View Live Board)'
                                             : user
                                                 ? 'Apply on Hiring Plug'
-                                                : 'Log In to Apply'}
+                                                : 'Sign in to Apply'}
                                     </Button>
                                     {!user && (
                                         <p style={{ marginTop: '0.75rem', color: '#888', fontSize: '0.85rem' }}>

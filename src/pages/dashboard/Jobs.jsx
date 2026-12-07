@@ -13,6 +13,7 @@ import Skeleton from '../../components/Skeleton';
 import RichTextEditor from '../../components/RichTextEditor';
 import { parseMarkdown } from '../../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
+import { savePendingApply } from '../../utils/pendingApply';
 import {
     FaBriefcase,
     FaMoneyBillWave,
@@ -32,6 +33,7 @@ import {
     FaChevronLeft,
     FaChevronRight,
     FaFire,
+    FaCheckCircle,
 } from 'react-icons/fa';
 
 const JOB_TITLE_SUGGESTIONS = [
@@ -108,6 +110,21 @@ const Jobs = () => {
 
     // Detail drawer state
     const [selectedJob, setSelectedJob] = useState(null);
+    const [appliedJobIds, setAppliedJobIds] = useState([]);
+
+    useEffect(() => {
+        if (!user?.id || !supabase) {
+            setAppliedJobIds([]);
+            return;
+        }
+        supabase
+            .from('applications')
+            .select('job_id')
+            .eq('applicant_id', user.id)
+            .then(({ data }) => {
+                if (data) setAppliedJobIds(data.map((r) => String(r.job_id)));
+            });
+    }, [user?.id]);
 
     // Post / Edit Job Modal state
     const [isPosting, setIsPosting] = useState(false);
@@ -254,6 +271,20 @@ const Jobs = () => {
 
     const handleApplyFromCardOrDrawer = (job, e) => {
         if (e) e.stopPropagation();
+        if (!user) {
+            savePendingApply({
+                jobId: job.id,
+                sourcePath: '/app/jobs',
+                isExternal: !!job.external_apply_url,
+                externalUrl: job.external_apply_url || null,
+            });
+            navigate(`/login?next=${encodeURIComponent(`/app/jobs/${job.id}?apply=1`)}`);
+            return;
+        }
+        if (appliedJobIds.includes(String(job.id))) {
+            showToast('You have already applied to this job.', 'info');
+            return;
+        }
         if (job.external_apply_url) {
             trackJobReferralClick(job.id);
             openExternalJobUrl(job.external_apply_url);
@@ -685,17 +716,23 @@ const Jobs = () => {
                                             </Button>
                                         )}
 
-                                        <Button
-                                            variant="primary"
-                                            size="sm"
-                                            onClick={(e) => handleApplyFromCardOrDrawer(job, e)}
-                                        >
-                                            {job.external_apply_url ? (
-                                                <>Apply <FaExternalLinkAlt size={10} /></>
-                                            ) : (
-                                                <>Apply <FaArrowRight size={10} /></>
-                                            )}
-                                        </Button>
+                                        {appliedJobIds.includes(String(job.id)) ? (
+                                            <Badge variant="success">
+                                                <FaCheckCircle size={11} /> Applied
+                                            </Badge>
+                                        ) : (
+                                            <Button
+                                                variant="primary"
+                                                size="sm"
+                                                onClick={(e) => handleApplyFromCardOrDrawer(job, e)}
+                                            >
+                                                {job.external_apply_url ? (
+                                                    <>Apply <FaExternalLinkAlt size={10} /></>
+                                                ) : (
+                                                    <>Apply <FaArrowRight size={10} /></>
+                                                )}
+                                            </Button>
+                                        )}
                                     </div>
                                 </article>
                             );
@@ -810,15 +847,21 @@ const Jobs = () => {
                             >
                                 {savedJobIds.includes(selectedJob.id) ? <><FaBookmark /> Saved</> : <><FaRegBookmark /> Save</>}
                             </Button>
-                            <Button
-                                variant="primary"
-                                style={{ flex: 1 }}
-                                onClick={() => handleApplyFromCardOrDrawer(selectedJob)}
-                            >
-                                {selectedJob.external_apply_url
-                                    ? <>Apply via {selectedJob.external_platform || 'Partner'} <FaExternalLinkAlt size={12} /></>
-                                    : <>Apply Now <FaArrowRight size={12} /></>}
-                            </Button>
+                            {appliedJobIds.includes(String(selectedJob.id)) ? (
+                                <Badge variant="success" style={{ flex: 1, justifyContent: 'center', padding: 'var(--space-3)' }}>
+                                    <FaCheckCircle size={13} /> Applied
+                                </Badge>
+                            ) : (
+                                <Button
+                                    variant="primary"
+                                    style={{ flex: 1 }}
+                                    onClick={() => handleApplyFromCardOrDrawer(selectedJob)}
+                                >
+                                    {selectedJob.external_apply_url
+                                        ? <>Apply via {selectedJob.external_platform || 'Partner'} <FaExternalLinkAlt size={12} /></>
+                                        : <>Apply Now <FaArrowRight size={12} /></>}
+                                </Button>
+                            )}
                         </div>
                     </aside>
                 </div>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
+import { getPendingApply } from '../utils/pendingApply';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
 import logo from '../assets/banner-dark-transparent.png';
@@ -13,6 +14,9 @@ const Signup = () => {
     const { requestSignupOtp, resendSignupOtp, verifySignupOtp, requestWalletNonce, signInWithWallet } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
+    const location = useLocation();
+    const nextParam = new URLSearchParams(location.search).get('next');
+    const isApplyGate = Boolean(getPendingApply() || (nextParam && nextParam.includes('apply=1')));
 
     // Auth Method State
     const [authMethod, setAuthMethod] = useState(null); // 'email' | 'wallet' | null
@@ -458,6 +462,12 @@ const Signup = () => {
                         <p>Create your account to join Hiring Plug</p>
                     </div>
 
+                    {isApplyGate && (
+                        <div style={{ background: 'rgba(237, 80, 0, 0.14)', border: '1px solid rgba(237, 80, 0, 0.45)', color: '#fff', padding: '10px 12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.85rem', fontWeight: 500 }}>
+                            Sign in to apply for this job
+                        </div>
+                    )}
+
                     {error && <div className="error-msg">{error}</div>}
 
                     {/* METHOD SELECTION SCREEN */}
@@ -471,7 +481,7 @@ const Signup = () => {
                             </Button>
                             
                             <div className="auth-footer" style={{ marginTop: '30px' }}>
-                                <Link to="/login">Already have an account? Log in</Link>
+                                <Link to={nextParam ? `/login?next=${encodeURIComponent(nextParam)}` : '/login'}>Already have an account? Log in</Link>
                             </div>
                         </div>
                     )}

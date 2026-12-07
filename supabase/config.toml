@@ -19,3 +19,8 @@ entrypoint = "./functions/signup-otp/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/parse-cv/index.ts"
+
+[functions.apply-job]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/apply-job/index.ts"

@@ -1,11 +1,12 @@
 
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { useAuth } from '../../context/useAuth';
 import Button from '../../components/Button';
 import { FaBuilding, FaMapMarkerAlt, FaMoneyBillWave, FaArrowLeft, FaCheckCircle, FaLock, FaEdit, FaTrash, FaFilePdf, FaCloudUploadAlt, FaExternalLinkAlt, FaFire } from 'react-icons/fa';
 import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
+import { savePendingApply, getPendingApply, clearPendingApply } from '../../utils/pendingApply';
 import { useData } from '../../context/useData';
 import { useToast } from '../../context/useToast';
 import { useConfirm } from '../../components/useConfirm';
@@ -15,6 +16,8 @@ import { parseMarkdown } from '../../utils/markdown';
 const JobDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { user } = useAuth();
     const { refreshData } = useData();
     const { showToast } = useToast();
@@ -22,13 +25,16 @@ const JobDetail = () => {
 
     const [job, setJob] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [checkingApp, setCheckingApp] = useState(true);
     const [applying, setApplying] = useState(false);
     const [hasApplied, setHasApplied] = useState(false);
     const [coverLetter, setCoverLetter] = useState('');
     const [resumeFile, setResumeFile] = useState(null);
     const [showSuccess, setShowSuccess] = useState(false);
+    const autoAppliedRef = useRef(false);
 
     useEffect(() => {
+        autoAppliedRef.current = false;
         setHasApplied(false);
         setShowSuccess(false);
         setCoverLetter('');
@@ -71,15 +77,23 @@ const JobDetail = () => {
     };
 
     const checkApplicationStatus = async () => {
-        if (!user) return;
-        const { data } = await supabase
-            .from('applications')
-            .select('id')
-            .eq('job_id', id)
-            .eq('applicant_id', user.id)
-            .maybeSingle();
+        if (!user || !supabase) {
+            setCheckingApp(false);
+            return;
+        }
+        setCheckingApp(true);
+        try {
+            const { data } = await supabase
+                .from('applications')
+                .select('id')
+                .eq('job_id', id)
+                .eq('applicant_id', user.id)
+                .maybeSingle();
 
-        if (data) setHasApplied(true);
+            if (data) setHasApplied(true);
+        } finally {
+            setCheckingApp(false);
+        }
     };
 
     const handleFileChange = (e) => {
@@ -97,17 +111,88 @@ const JobDetail = () => {
         }
     };
 
+    const redirectToLoginForApply = (targetJob = job) => {
+        savePendingApply({
+            jobId: id,
+            sourcePath: location.pathname,
+            isExternal: !!targetJob?.external_apply_url,
+            externalUrl: targetJob?.external_apply_url || null,
+        });
+        navigate(`/login?next=${encodeURIComponent(`/app/jobs/${id}?apply=1`)}`);
+    };
+
     const handleExternalApply = (targetJob = job) => {
         if (!targetJob?.external_apply_url) return;
+        if (!user) {
+            redirectToLoginForApply(targetJob);
+            return;
+        }
+        if (targetJob.status && targetJob.status !== 'open') {
+            showToast('This job is closed and no longer accepting applications.', 'error');
+            return;
+        }
         trackJobReferralClick(targetJob.id, targetJob.clicks_count);
         openExternalJobUrl(targetJob.external_apply_url);
     };
 
+    // Auto-continue apply flow after returning from login / signup / onboarding
+    useEffect(() => {
+        if (loading || checkingApp || !job || !user || autoAppliedRef.current) return;
+        const pending = getPendingApply();
+        const shouldContinue =
+            searchParams.get('apply') === '1' ||
+            (pending && String(pending.jobId) === String(id));
+
+        if (!shouldContinue) return;
+        autoAppliedRef.current = true;
+        clearPendingApply();
+        if (searchParams.get('apply')) {
+            setSearchParams({}, { replace: true });
+        }
+
+        if (job.status && job.status !== 'open') {
+            showToast('This job was closed and is no longer accepting applications.', 'error');
+            return;
+        }
+        if (hasApplied) {
+            showToast('You have already applied to this job.', 'info');
+            return;
+        }
+        if (job.project_id === user.id) {
+            return;
+        }
+        if (job.external_apply_url) {
+            trackJobReferralClick(job.id, job.clicks_count);
+            openExternalJobUrl(job.external_apply_url);
+            return;
+        }
+
+        showToast('You are signed in — complete and submit your application below.', 'info');
+        setTimeout(() => {
+            document.getElementById('apply-section')?.scrollIntoView({ behavior: 'smooth' });
+        }, 150);
+    }, [loading, checkingApp, job, user, hasApplied, id, searchParams, setSearchParams, showToast]);
+
     const handleApply = async () => {
-        if (!user) return navigate('/login');
+        if (!user) {
+            redirectToLoginForApply(job);
+            return;
+        }
+
+        if (job?.status && job.status !== 'open') {
+            showToast('This job has been closed and is no longer accepting applications.', 'error');
+            return;
+        }
 
         setApplying(true);
         try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session?.access_token) {
+                showToast('Your session expired. Please sign in again to apply.', 'error');
+                redirectToLoginForApply(job);
+                return;
+            }
+
             let resume_url = null;
 
             // 1. Upload Resume if selected
@@ -129,19 +214,45 @@ const JobDetail = () => {
                 resume_url = publicUrl;
             }
 
-            // 2. Insert Application
-            const { error } = await supabase.from('applications').insert([{
-                job_id: id,
-                applicant_id: user.id,
-                project_id: job.project_id,
-                job_title: job.title,
-                cover_letter: coverLetter,
-                resume_url: resume_url,
-                job_type: 'job',
-                status: 'pending'
-            }]);
+            // 2. Submit through authenticated backend apply endpoint
+            const { data: applyData, error: fnError } = await supabase.functions.invoke('apply-job', {
+                body: {
+                    jobId: id,
+                    coverLetter,
+                    resumeUrl: resume_url,
+                },
+            });
 
-            if (error) throw error;
+            if (fnError || applyData?.error) {
+                let errCode = applyData?.code || null;
+                let errMsg = applyData?.error || fnError?.message || 'Failed to submit application.';
+                try {
+                    if (fnError?.context && typeof fnError.context.json === 'function') {
+                        const parsed = await fnError.context.json();
+                        errCode = parsed?.code || errCode;
+                        errMsg = parsed?.error || errMsg;
+                    }
+                } catch {
+                    // Ignore JSON parse errors
+                }
+
+                if (errCode === 'UNAUTHORIZED' || errCode === 'SESSION_EXPIRED') {
+                    showToast(errMsg, 'error');
+                    redirectToLoginForApply(job);
+                    return;
+                }
+                if (errCode === 'JOB_CLOSED') {
+                    setJob((prev) => (prev ? { ...prev, status: 'closed' } : prev));
+                    showToast(errMsg, 'error');
+                    return;
+                }
+                if (errCode === 'ALREADY_APPLIED') {
+                    setHasApplied(true);
+                    showToast(errMsg, 'info');
+                    return;
+                }
+                throw new Error(errMsg);
+            }
 
             // Trigger Notification for Job Owner
             if (job.project_id) {
@@ -242,10 +353,11 @@ const JobDetail = () => {
     if (!job) return <div className="error-state">Job not found.</div>;
 
     const isOwner = user?.id === job.project_id;
+    const isClosed = Boolean(job.status && job.status !== 'open');
 
     return (
         <div className="job-detail-page">
-            <button onClick={() => navigate('/app/jobs')} className="back-btn">
+            <button onClick={() => navigate(user ? '/app/jobs' : '/projects')} className="back-btn">
                 <FaArrowLeft /> Back to Jobs
             </button>
 
@@ -290,6 +402,10 @@ const JobDetail = () => {
                         <div className="applied-badge">
                             <FaCheckCircle /> Applied
                         </div>
+                    ) : isClosed ? (
+                        <div className="applied-badge" style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.35)' }}>
+                            Role Closed
+                        </div>
                     ) : isOwner ? (
                         <div className="owner-actions">
                             <Button variant="outline" onClick={() => navigate('/app/jobs', { state: { editJob: job } })}>
@@ -301,17 +417,19 @@ const JobDetail = () => {
                         </div>
                     ) : (
                         <div className="apply-desktop-btn">
-                            {job.external_apply_url ? (
+                            {!user ? (
+                                <Button variant="primary" onClick={() => redirectToLoginForApply(job)}>
+                                    Sign in to Apply
+                                </Button>
+                            ) : job.external_apply_url ? (
                                 <Button variant="primary" onClick={() => handleExternalApply(job)} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <span>Apply via {job.external_platform || 'Partner'}</span>
                                     <FaExternalLinkAlt />
                                 </Button>
-                            ) : user ? (
+                            ) : (
                                 <Button variant="primary" onClick={() => document.getElementById('apply-section')?.scrollIntoView({ behavior: 'smooth' })}>
                                     Apply Now
                                 </Button>
-                            ) : (
-                                <Button variant="primary" onClick={() => navigate('/login')}>Login to Apply</Button>
                             )}
                         </div>
                     )}
@@ -346,9 +464,33 @@ const JobDetail = () => {
                         </div>
                     </section>
 
-                    {/* Application Form */}
-                    {!hasApplied && !isOwner && (
-                        job.external_apply_url ? (
+                    {/* Application Form / Closed / Sign-in Gate */}
+                    {hasApplied ? (
+                        <section id="apply-section" className="apply-section" style={{ textAlign: 'center', padding: '2rem 1.5rem' }}>
+                            <div className="applied-badge" style={{ display: 'inline-flex', marginBottom: '0.75rem' }}>
+                                <FaCheckCircle /> Applied
+                            </div>
+                            <p style={{ color: '#aaa', margin: 0 }}>You have already submitted an application for this role.</p>
+                        </section>
+                    ) : isClosed ? (
+                        <section id="apply-section" className="apply-section" style={{ textAlign: 'center', padding: '2rem 1.5rem' }}>
+                            <h3 style={{ color: '#ef4444' }}>This role is closed</h3>
+                            <p style={{ color: '#aaa', margin: '0.75rem auto 0', maxWidth: '480px' }}>
+                                This job is no longer accepting applications. Browse other open roles on the job board.
+                            </p>
+                        </section>
+                    ) : !isOwner && (
+                        !user ? (
+                            <section id="apply-section" className="apply-section" style={{ textAlign: 'center', padding: '2.5rem 1.5rem' }}>
+                                <h3>Sign in to apply for this job</h3>
+                                <p style={{ color: '#aaa', margin: '0.75rem auto 1.5rem', maxWidth: '480px', lineHeight: '1.6' }}>
+                                    Create an account or sign in with your 6-digit email code—we&apos;ll bring you right back here to finish applying.
+                                </p>
+                                <Button variant="primary" onClick={() => redirectToLoginForApply(job)}>
+                                    Sign in to Apply
+                                </Button>
+                            </section>
+                        ) : job.external_apply_url ? (
                             <section id="apply-section" className="apply-section" style={{ textAlign: 'center', padding: '2.5rem 1.5rem' }}>
                                 <h3>Apply via {job.external_platform || 'Partner Platform'}</h3>
                                 <p style={{ color: '#aaa', margin: '1rem auto 1.8rem', maxWidth: '500px', lineHeight: '1.6' }}>
@@ -446,19 +588,19 @@ const JobDetail = () => {
             </div>
 
             {/* Sticky Mobile CTA */}
-            {!hasApplied && !isOwner && !loading && (
+            {!hasApplied && !isClosed && !isOwner && !loading && (
                 <div className="mobile-sticky-cta">
-                    {job.external_apply_url ? (
+                    {!user ? (
+                        <Button variant="primary" onClick={() => redirectToLoginForApply(job)}>Sign in to Apply</Button>
+                    ) : job.external_apply_url ? (
                         <Button variant="primary" onClick={() => handleExternalApply(job)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                             <span>Apply via {job.external_platform || 'Partner'}</span>
                             <FaExternalLinkAlt />
                         </Button>
-                    ) : user ? (
+                    ) : (
                         <Button variant="primary" onClick={() => document.getElementById('apply-section')?.scrollIntoView({ behavior: 'smooth' })}>
                             Apply to {job.company || 'Job'}
                         </Button>
-                    ) : (
-                        <Button variant="primary" onClick={() => navigate('/login')}>Login to Apply</Button>
                     )}
                 </div>
             )}

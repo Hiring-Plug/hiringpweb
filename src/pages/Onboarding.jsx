@@ -5,6 +5,7 @@ import { useToast } from '../context/useToast';
 import { supabase } from '../supabaseClient';
 import { extractCvText } from '../utils/cvExtractor';
 import { calculateProfileCompletion, getFirstIncompleteStep } from '../utils/profileCompletion';
+import { getPendingApply } from '../utils/pendingApply';
 import Button from '../components/Button';
 import logo from '../assets/banner-dark-transparent.png';
 import {
@@ -731,6 +732,12 @@ const Onboarding = () => {
         setSubmitting(false);
 
         if (ok) {
+            const pending = getPendingApply();
+            if (pending?.returnTo) {
+                showToast('Profile setup complete! Returning you to the job.', 'success');
+                navigate(pending.returnTo, { replace: true });
+                return;
+            }
             showToast('Profile setup complete! Welcome to Hiring Plug.', 'success');
             navigate('/app/dashboard', { replace: true });
         } else {

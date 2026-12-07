@@ -33,6 +33,7 @@ import { AuthProvider } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import { ConfirmProvider } from './components/ConfirmDialog'
 import { useAuth } from './context/useAuth'
+import { getPendingApply } from './utils/pendingApply'
 
 import { WagmiProvider } from 'wagmi'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -45,16 +46,29 @@ const queryClient = new QueryClient()
 function AuthRedirectHandler() {
   const auth = useAuth();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const user = auth?.user;
   const loading = auth?.loading;
 
   useEffect(() => {
     if (auth && !loading && user && (pathname === '/login' || pathname === '/signup')) {
       const needsOnboarding = user.user_metadata?.onboarding_completed === false;
-      navigate(needsOnboarding ? '/onboarding' : '/app/profile');
+      if (needsOnboarding) {
+        navigate('/onboarding');
+        return;
+      }
+      const params = new URLSearchParams(search);
+      const nextParam = params.get('next');
+      const pending = getPendingApply();
+      if (pending?.returnTo) {
+        navigate(pending.returnTo);
+      } else if (nextParam && nextParam.startsWith('/')) {
+        navigate(nextParam);
+      } else {
+        navigate('/app/profile');
+      }
     }
-  }, [auth, user, loading, pathname, navigate]);
+  }, [auth, user, loading, pathname, search, navigate]);
 
   return null;
 }
@@ -124,6 +138,7 @@ function App() {
                           <Route path="/solutions" element={<Solutions />} />
                           <Route path="/resources" element={<Resources />} />
                           <Route path="/projects" element={<Projects />} />
+                          <Route path="/jobs/:id" element={<JobDetail />} />
 
                           <Route path="/communities" element={<Communities />} />
                           <Route path="/login" element={<Login />} />

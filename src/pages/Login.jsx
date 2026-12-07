@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
@@ -9,11 +9,16 @@ import { useAccount, useSignMessage } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useToast } from '../context/useToast';
 import { hasMissingWizardSteps } from '../utils/profileCompletion';
+import { getPendingApply } from '../utils/pendingApply';
 
 const Login = () => {
     const { signIn, requestLoginOtp, verifyLoginOtp, requestWalletNonce, signInWithWallet } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
+    const location = useLocation();
+    const nextParam = new URLSearchParams(location.search).get('next');
+    const pendingApply = getPendingApply();
+    const isApplyGate = Boolean(pendingApply || (nextParam && nextParam.includes('apply=1')));
 
     // Auth Method State
     const [authMethod, setAuthMethod] = useState(null); // 'email' | 'wallet' | null
@@ -111,8 +116,17 @@ const Login = () => {
         } catch (err) {
             console.warn('Post-login profile check error:', err);
         }
+        const pending = getPendingApply();
+        if (pending?.returnTo) {
+            navigate(pending.returnTo);
+            return;
+        }
+        if (nextParam && nextParam.startsWith('/')) {
+            navigate(nextParam);
+            return;
+        }
         navigate('/app/dashboard');
-    }, [navigate]);
+    }, [navigate, nextParam]);
 
     // Email Login Submit (6-digit code or password)
     const handleEmailSubmit = async (e) => {
@@ -287,6 +301,12 @@ const Login = () => {
                         <p>{authMethod === 'email' ? 'Please Enter your Account details' : 'Log in to your Account'}</p>
                     </div>
 
+                    {isApplyGate && (
+                        <div style={{ background: 'rgba(237, 80, 0, 0.14)', border: '1px solid rgba(237, 80, 0, 0.45)', color: '#fff', padding: '10px 12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.85rem', fontWeight: 500 }}>
+                            Sign in to apply for this job
+                        </div>
+                    )}
+
                     {error && <div className="error-msg">{error}</div>}
 
                     {/* METHOD SELECTION SCREEN */}
@@ -300,7 +320,7 @@ const Login = () => {
                             </Button>
 
                             <div className="auth-footer" style={{ marginTop: '30px' }}>
-                                <Link to="/signup">Don't have an account? Sign up</Link>
+                                <Link to={nextParam ? `/signup?next=${encodeURIComponent(nextParam)}` : '/signup'}>Don't have an account? Sign up</Link>
                             </div>
                         </div>
                     )}
