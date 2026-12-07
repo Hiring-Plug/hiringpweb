@@ -1,539 +1,607 @@
-import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Card from '../components/Card';
 import Button from '../components/Button';
-import { FaHandshake, FaClipboardCheck, FaGraduationCap, FaBriefcase, FaGlobe, FaMedal, FaChartPie, FaUserTie } from 'react-icons/fa';
+import Badge from '../components/Badge';
+import SEO from '../components/SEO';
+import {
+    FaArrowRight,
+    FaCheckCircle,
+    FaGlobe,
+    FaHandshake,
+    FaUsers,
+    FaAward,
+    FaBriefcase,
+    FaClipboardCheck,
+    FaGraduationCap,
+    FaMedal,
+    FaChartPie,
+    FaUserTie,
+} from 'react-icons/fa';
 import team1 from '../assets/5.jpg';
 import team2 from '../assets/6.jpg';
 
-import SEO from '../components/SEO';
+const VALUES = [
+    {
+        num: '01',
+        title: 'Opportunity first',
+        body: 'Talent exists everywhere, even when access does not. Everyone deserves a fair shot to be seen.',
+    },
+    {
+        num: '02',
+        title: 'Clear expectations',
+        body: 'Transparent pay, honest timelines, and direct feedback on both sides of the table.',
+    },
+    {
+        num: '03',
+        title: 'Quality over volume',
+        body: 'The right fit matters more than flooding an inbox with hundreds of mismatched resumes.',
+    },
+    {
+        num: '04',
+        title: 'Growth through real work',
+        body: 'Careers are built by shipping real projects and learning alongside strong teams.',
+    },
+];
+
+const SERVICES = [
+    { icon: <FaHandshake />, title: 'Hiring Connect', desc: 'Link skilled builders directly with active teams.' },
+    { icon: <FaClipboardCheck />, title: 'Skill Assessments', desc: 'Verify practical ability with standardized tests.' },
+    { icon: <FaGraduationCap />, title: 'Web3 Courses', desc: 'Upskill with focused, hands-on curriculum.' },
+    { icon: <FaBriefcase />, title: 'Job Board', desc: 'Browse open roles or publish your team openings.' },
+    { icon: <FaGlobe />, title: 'Talent Marketplace', desc: 'A global hub for remote Web3 professionals.' },
+    { icon: <FaMedal />, title: 'On-Chain Badges', desc: 'Earn portable proof for completed work and skills.' },
+    { icon: <FaChartPie />, title: 'Hiring Analytics', desc: 'Clear insights to help teams hire faster.' },
+    { icon: <FaUserTie />, title: 'Direct Hire', desc: 'Talk directly and hire without middlemen.' },
+];
 
 const About = () => {
     const navigate = useNavigate();
 
-    useEffect(() => {
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    entry.target.classList.add('in-view');
-                    observer.unobserve(entry.target); // One-time animation
-                }
-            });
-        }, { threshold: 0.1, rootMargin: '0px 0px -50px 0px' });
-
-        const animElements = document.querySelectorAll('.reveal-up, .section-divider, .highlight-anim, .service-card, .value-card, .community-card, .stagger-item');
-        animElements.forEach(el => observer.observe(el));
-
-        return () => observer.disconnect();
-    }, []);
-
     return (
-        <div className="about-page">
+        <div className="hp-about-page">
             <SEO
-                title="About Us - Powering the Future of Work"
-                description="Learn about Hiring Plug's mission to bridge the gap between global talent and decentralized opportunities."
+                title="About Us | Hiring Plug"
+                description="Learn about Hiring Plug's mission to connect global talent with Web3 teams directly and transparently."
                 url="/about"
             />
-            <section className="about-header">
-                <h1 className="reveal-up">Powering the Future of Work Through Talent, Technology, and Opportunity</h1>
-                <div className="section-divider"></div>
-                <p className="lead-text reveal-up">
-                    Hiring Plug is a modern talent and project-matching platform connecting skilled professionals with real opportunities, helping individuals grow careers and organizations build faster, smarter teams.
-                </p>
-            </section>
 
-            <section className="section-container">
-                <h2 className="reveal-up">Who We Are</h2>
-                <div className="section-divider"></div>
-                <div className="text-content">
-                    <p className="reveal-up">
-                        Hiring Plug is a <span className="highlight-anim">talent-driven platform</span> designed to bridge the gap between skilled professionals, innovative projects, and fast growing companies.
-                    </p>
-                    <p className="reveal-up">
-                        We believe talent exists everywhere but opportunity does not always reach it. Our mission is to change that by creating a system where <span className="highlight-anim">skills are visible</span> and projects are accessible.
+            {/* 1. Hero */}
+            <section className="hp-about-hero">
+                <div className="hp-about-hero-inner">
+                    <h1>
+                        Powering the future of work through{' '}
+                        <span className="hp-about-accent">talent and opportunity.</span>
+                    </h1>
+                    <p className="hp-about-lead">
+                        Hiring Plug connects skilled professionals with fast-moving teams. We help people grow real careers and help founders build strong teams without the usual hiring friction.
                     </p>
                 </div>
             </section>
 
-            <section className="section-container alt-bg">
-                <h2 className="reveal-up">Our Story</h2>
-                <div className="section-divider"></div>
-                <div className="text-content">
-                    <p className="reveal-up">
-                        Hiring Plug was created in response to a common problem: hiring platforms that are overly complicated, slow, and disconnected from real communication.
-                    </p>
-                    <p className="reveal-up">
-                        Many talented applicants struggle with long processes, limited feedback, and delayed or nonexistent interaction with hiring teams. At the same time, founders and project owners find it difficult to identify strong candidates quickly and engage with them meaningfully.
-                    </p>
-                    <p className="reveal-up">
-                        Hiring Plug was built to change that.
-                    </p>
-                    <p className="reveal-up">
-                        We designed a platform where the best applicants can <span className="highlight-anim">connect directly</span> with founders and project leads, eliminating unnecessary barriers. By combining hiring, project collaboration, and community into one shared space, Hiring Plug creates faster decisions with clearer communication making sure and stronger outcomes for everyone involved.
-                    </p>
-                </div>
-            </section>
-
-            <section className="section-container alt-bg">
-                <div className="split-layout">
-                    <div className="mission reveal-up">
-                        <h2>Our Mission</h2>
-                        <div className="section-divider" style={{ margin: '1rem 0' }}></div>
+            {/* 2. Our Story, Mission & Vision */}
+            <section className="hp-about-section">
+                <div className="hp-story-grid">
+                    <div className="hp-story-col">
+                        <span className="hp-eyebrow-label">Our Story</span>
+                        <h2>Why we built Hiring Plug</h2>
                         <p>
-                            To connect talent with opportunity in a way that is transparent, fast, and impactful.
-                            We aim to simplify hiring while creating meaningful pathways for professionals to grow, learn, and get hired.
+                            Hiring Plug started from a simple frustration: most hiring platforms are slow, complicated, and cut off from real conversation.
                         </p>
+                        <p>
+                            Too many talented applicants spend hours applying only to hear nothing back. At the same time, founders and project leads struggle to spot strong candidates quickly and talk to them directly.
+                        </p>
+                        <blockquote className="hp-pullquote">
+                            &ldquo;Talent exists everywhere, but opportunity does not always reach it. We built Hiring Plug so skills are visible and teams can hire with confidence.&rdquo;
+                        </blockquote>
                     </div>
-                    <div className="vision reveal-up">
-                        <div className="vision-block">
-                            <h2>Our Vision</h2>
-                            <div className="section-divider" style={{ margin: '1rem 0' }}></div>
-                            <p className="vision-lead">A world where skills define opportunity.</p>
+
+                    <div className="hp-mv-col">
+                        <div className="hp-mv-card is-black">
+                            <Badge variant="orange">Our Mission</Badge>
+                            <h3>Fast, open, and human</h3>
+                            <p>
+                                Connect talent with real work in a way that feels transparent and direct, while giving professionals clear paths to learn, grow, and get hired.
+                            </p>
                         </div>
-                        <div className="vision-block">
-                            <p>We envision a future where:</p>
-                            <ul className="styled-list">
-                                <li className="stagger-item">Talent is recognized globally</li>
-                                <li className="stagger-item">Projects move faster with the right people</li>
-                                <li className="stagger-item">Professionals build careers through real work, not just credentials</li>
+
+                        <div className="hp-mv-card is-white">
+                            <Badge variant="solid">Our Vision</Badge>
+                            <h3>A world where skills define opportunity</h3>
+                            <ul>
+                                <li><FaCheckCircle className="ic-orange" /> Talent is recognized across borders</li>
+                                <li><FaCheckCircle className="ic-orange" /> Projects move faster with the right people</li>
+                                <li><FaCheckCircle className="ic-orange" /> Careers grow from real work, not just paper titles</li>
                             </ul>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <section className="why-exists-section">
-                <div className="why-content reveal-up">
-                    <h2>Why Hiring Plug Exists</h2>
-                    <div className="section-divider" style={{ margin: '1rem 0' }}></div>
-                    <p>
-                        We built Hiring Plug to remove the barriers in traditional hiring.
-                        In the decentralized world, talent is everywhere, but opportunity is often gated.
-                        We exist to bridge that gap—giving communities direct access to real opportunities
-                        while ensuring projects can hire transparently and efficiently.
-                    </p>
+            {/* 3. Who We Serve */}
+            <section className="hp-about-section">
+                <div className="hp-section-head">
+                    <span className="hp-eyebrow-label">Who We Serve</span>
+                    <h2>Made for builders and the teams hiring them</h2>
                 </div>
-            </section>
 
-            <section className="section-container">
-                <h2 className="reveal-up">Our Services</h2>
-                <div className="section-divider"></div>
-                <div className="services-grid">
-                    <Card className="service-card" title={<span><FaHandshake className="service-icon" /> Hiring Connect</span>}>
-                        <p>Seamlessly link with top-tier talent and opportunities.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaClipboardCheck className="service-icon" /> Tests & Assessments</span>}>
-                        <p>Verify skills with trusted, standardized assessments.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaGraduationCap className="service-icon" /> Web3 Courses</span>}>
-                        <p>Learn, upskill, and grow with specialized curriculum.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaBriefcase className="service-icon" /> Job Board</span>}>
-                        <p>Find your next big opportunity or perfect candidate.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaGlobe className="service-icon" /> Talent Marketplace</span>}>
-                        <p>A global hub connecting skilled professionals worldwide.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaMedal className="service-icon" /> NFT Badges</span>}>
-                        <p>Earn verifiable, on-chain credentials for your achievements.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaChartPie className="service-icon" /> HR Analytics</span>}>
-                        <p>Data-driven insights for smarter hiring decisions.</p>
-                    </Card>
-                    <Card className="service-card" title={<span><FaUserTie className="service-icon" /> Direct Hire</span>}>
-                        <p>Connect directly and hire instantly without barriers.</p>
-                    </Card>
-                </div>
-            </section>
-
-            <section className="section-container alt-bg">
-                <h2 className="reveal-up">Who We Serve</h2>
-                <div className="section-divider"></div>
-                <div className="split-layout">
-                    <div className="serve-col reveal-up">
-                        <h3>For Professionals</h3>
-                        <ul className="styled-list">
-                            <li className="stagger-item">Developers</li>
-                            <li className="stagger-item">Designers</li>
-                            <li className="stagger-item">Product specialists</li>
-                            <li className="stagger-item">Creatives & digital professionals</li>
-                            <li className="stagger-item">Marketers</li>
-                        </ul>
-                        <p className="highlight stagger-item">We help you gain exposure, experience, and access to meaningful work.</p>
+                <div className="hp-serve-grid">
+                    <div className="hp-serve-card">
+                        <div className="hp-serve-top">
+                            <Badge variant="orange">For Professionals</Badge>
+                            <h3>Grow your Web3 career</h3>
+                            <p>Gain visibility, showcase real skills, and access meaningful remote work.</p>
+                        </div>
+                        <div className="hp-role-pills">
+                            {['Developers', 'Designers', 'Product Specialists', 'Creatives', 'Marketers', 'Community Leads'].map((r) => (
+                                <Badge key={r} variant="outline">{r}</Badge>
+                            ))}
+                        </div>
                     </div>
-                    <div className="serve-col reveal-up">
-                        <h3>For Organizations</h3>
-                        <ul className="styled-list">
-                            <li className="stagger-item">Startups</li>
-                            <li className="stagger-item">Growing businesses</li>
-                            <li className="stagger-item">Agencies</li>
-                            <li className="stagger-item">Project-based teams</li>
-                        </ul>
-                        <p className="highlight stagger-item">We help you find the right talent—faster and with confidence.</p>
+
+                    <div className="hp-serve-card">
+                        <div className="hp-serve-top">
+                            <Badge variant="white">For Organizations</Badge>
+                            <h3>Hire the right fit faster</h3>
+                            <p>Reach pre-structured talent profiles and talk directly with candidates.</p>
+                        </div>
+                        <div className="hp-role-pills">
+                            {['Startups', 'Protocols & DAOs', 'Growing Teams', 'Agencies', 'Project Squads'].map((r) => (
+                                <Badge key={r} variant="outline">{r}</Badge>
+                            ))}
+                        </div>
                     </div>
                 </div>
             </section>
 
-            <section className="section-container">
-                <h2 className="reveal-up">Our Values</h2>
-                <div className="section-divider"></div>
-                <div className="grid-4">
-                    <Card title="Opportunity First" className="value-card"><p>Talent deserves access</p></Card>
-                    <Card title="Transparency" className="value-card"><p>Clear expectations on both sides</p></Card>
-                    <Card title="Quality Over Quantity" className="value-card"><p>Right fit matters</p></Card>
-                    <Card title="Growth Mindset" className="value-card"><p>Learning through real work</p></Card>
+            {/* 4. Life at Hiring Plug (Team Photos) */}
+            <section className="hp-about-section">
+                <div className="hp-section-head">
+                    <span className="hp-eyebrow-label">Life at Hiring Plug</span>
+                    <h2>How we work</h2>
+                </div>
+
+                <div className="hp-culture-rows">
+                    <div className="hp-culture-row">
+                        <div className="hp-culture-media">
+                            <img src={team1} alt="Team collaboration at Hiring Plug" />
+                        </div>
+                        <div className="hp-culture-copy">
+                            <h3>A culture of builders</h3>
+                            <p>
+                                We are a distributed group of developers, designers, and operators. We care about ownership, clear thinking, and shipping work that actually helps people get hired.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="hp-culture-row is-reversed">
+                        <div className="hp-culture-media">
+                            <img src={team2} alt="Remote work lifestyle" />
+                        </div>
+                        <div className="hp-culture-copy">
+                            <h3>Remote first, always</h3>
+                            <p>
+                                Work from anywhere. We care about results over hours at a desk, and thoughtful written updates over endless calendar meetings.
+                            </p>
+                        </div>
+                    </div>
                 </div>
             </section>
 
-            <section className="section-container">
-                <h2 className="reveal-up">Life at Hiring Plug</h2>
-                <div className="section-divider"></div>
-                <div className="culture-grid">
-                    <div className="culture-img-wrapper reveal-up">
-                        <img src={team1} alt="Team collaboration" className="culture-img" />
+            {/* 5. Values & Services */}
+            <section className="hp-about-section">
+                <div className="hp-section-head">
+                    <span className="hp-eyebrow-label">Our Values</span>
+                    <h2>What guides every decision</h2>
+                </div>
+
+                <div className="hp-values-grid">
+                    {VALUES.map((v) => (
+                        <div key={v.num} className="hp-value-card">
+                            <span className="hp-val-num">{v.num}</span>
+                            <h3>{v.title}</h3>
+                            <p>{v.body}</p>
+                        </div>
+                    ))}
+                </div>
+            </section>
+
+            <section className="hp-about-section">
+                <div className="hp-section-head">
+                    <span className="hp-eyebrow-label">Ecosystem</span>
+                    <h2>What you can do on Hiring Plug</h2>
+                </div>
+
+                <div className="hp-services-grid">
+                    {SERVICES.map((s) => (
+                        <div key={s.title} className="hp-service-card">
+                            <div className="hp-service-icon">{s.icon}</div>
+                            <h3>{s.title}</h3>
+                            <p>{s.desc}</p>
+                        </div>
+                    ))}
+                </div>
+            </section>
+
+            {/* 6. Community */}
+            <section className="hp-about-section">
+                <div className="hp-section-head">
+                    <span className="hp-eyebrow-label">Community</span>
+                    <h2>Powered by the people who use it</h2>
+                </div>
+
+                <div className="hp-community-grid">
+                    <div className="hp-comm-card">
+                        <div className="hp-service-icon"><FaUsers /></div>
+                        <h3>Community governance</h3>
+                        <p>Our roadmap is shaped with the people using the platform, from new features to ecosystem partnerships.</p>
                     </div>
-                    <div className="culture-text reveal-up">
-                        <h3>A Culture of Builders</h3>
+                    <div className="hp-comm-card">
+                        <div className="hp-service-icon"><FaAward /></div>
+                        <h3>Fair referral rewards</h3>
+                        <p>Recruiters and community members can earn bounty rewards for helping teams make great hires.</p>
+                    </div>
+                    <div className="hp-comm-card">
+                        <div className="hp-service-icon"><FaGlobe /></div>
+                        <h3>Global talent pool</h3>
+                        <p>Connect with a diverse network of builders across more than 50 countries.</p>
+                    </div>
+                </div>
+            </section>
+
+            {/* 7. Closing CTA */}
+            <section className="hp-about-cta-wrap">
+                <div className="hp-about-cta-card">
+                    <div className="hp-about-cta-copy">
+                        <Badge variant="orange">Looking Ahead</Badge>
+                        <h2>Ready to be part of the future of work?</h2>
                         <p>
-                            We are a distributed team of developers, designers, and dreamers.
-                            We believe in autonomy, ownership, and the power of shipping code that matters.
+                            We are building tools and partnerships that make working together across borders simple. Join as talent or start hiring today.
                         </p>
                     </div>
-                    <div className="culture-text reveal-up">
-                        <h3>Remote First, Always</h3>
-                        <p>
-                            Work from anywhere. We value output over hours and async communication over endless meetings.
-                            Our community is our office.
-                        </p>
+                    <div className="hp-about-cta-btns">
+                        <Button variant="primary" size="lg" onClick={() => navigate('/signup')}>
+                            Join Hiring Plug <FaArrowRight size={13} />
+                        </Button>
+                        <Button variant="outline" size="lg" onClick={() => navigate('/projects')} style={{ borderColor: '#000', color: '#000' }}>
+                            Explore Projects
+                        </Button>
                     </div>
-                    <div className="culture-img-wrapper reveal-up">
-                        <img src={team2} alt="Remote work lifestyle" className="culture-img" />
-                    </div>
-                </div>
-            </section>
-
-            <section className="section-container alt-bg">
-                <h2 className="reveal-up">Looking Ahead</h2>
-                <div className="section-divider"></div>
-                <p className="lead-text reveal-up" style={{ maxWidth: '800px', margin: '0 auto' }}>
-                    Hiring Plug is continuously evolving. We are <span className="highlight-anim">building tools, systems, and partnerships</span> that strengthen how people work together in a digital world.
-                </p>
-            </section>
-
-            <section className="section-container cta-section">
-                <h2>Ready to Be Part of the Future of Work?</h2>
-                <div className="cta-actions">
-                    <Button onClick={() => navigate('/signup')} variant="primary">Join Hiring Plug</Button>
-                    <Button onClick={() => navigate('/projects')} variant="secondary">Explore Projects</Button>
-                </div>
-            </section>
-
-            <section className="community-section">
-                <h2>Powered by Community</h2>
-                <div className="community-grid">
-                    <Card title="Decentralized Governance" className="community-card">
-                        <p>Our roadmap is driven by the community. Token holders vote on features and partnerships.</p>
-                    </Card>
-                    <Card title="Fair Rewards" className="community-card">
-                        <p>Recruiters and referrers earn bounty rewards for successful placements.</p>
-                    </Card>
-                    <Card title="Global Talent" className="community-card">
-                        <p>Access a diverse pool of talent from over 50 countries, united by Web3.</p>
-                    </Card>
                 </div>
             </section>
 
             <style>{`
-                .about-header {
-                    padding: 6rem 20px;
-                    text-align: center;
-                    background: linear-gradient(180deg, #000000 0%, #000 100%);
-                }
-                .about-header h1 {
-                    font-size: 3rem;
-                    color: var(--primary-orange);
-                    margin-bottom: 2rem;
-                    max-width: 1000px;
-                    margin-left: auto;
-                    margin-right: auto;
-                }
-                .lead-text {
-                    font-size: 1.5rem;
-                    max-width: 800px;
-                    margin: 0 auto;
-                    color: var(--text-light);
-                    line-height: 1.6;
+                .hp-about-page {
+                    min-height: 100vh;
+                    background: var(--color-bg);
+                    color: var(--color-text);
+                    overflow-x: hidden;
+                    padding-bottom: var(--space-8);
                 }
 
-                .section-container {
-                    padding: 4rem 20px;
-                    max-width: 1200px;
+                /* Hero */
+                .hp-about-hero {
+                    padding: 148px var(--space-5) 72px;
+                    background: radial-gradient(circle at 50% 0%, rgba(237, 80, 0, 0.16), transparent 55%);
+                    border-bottom: 1px solid var(--color-border);
+                }
+                .hp-about-hero-inner {
+                    max-width: 920px;
                     margin: 0 auto;
                     text-align: center;
-                }
-                .alt-bg {
-                    background-color: #000000;
-                    width: 100%;
-                    max-width: 100%;
-                }
-                
-                h2 {
-                    font-size: 2.5rem;
-                    margin-bottom: 2rem;
-                    color: white;
-                }
-
-                .text-content {
-                    max-width: 800px;
-                    margin: 0 auto;
-                    text-align: left;
-                    font-size: 1.2rem;
-                    color: #ccc;
-                    line-height: 1.8;
-                }
-                .text-content p {
-                    margin-bottom: 1.5rem;
-                }
-
-                .grid-4 {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-                    gap: 2rem;
-                    margin-top: 2rem;
-                }
-
-                .split-layout {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 4rem;
-                    text-align: left;
-                    max-width: 1000px;
-                    margin: 0 auto;
-                }
-                
-                .styled-list {
-                    list-style: none;
-                    padding: 0;
-                }
-                .styled-list li {
-                    padding: 0.5rem 0;
-                    border-bottom: none;
-                    color: #ccc;
-                }
-                .styled-list li:last-child {
-                    border-bottom: none;
-                }
-                
-                .highlight {
-                    margin-top: 1.5rem;
-                    color: var(--primary-orange);
-                    font-weight: bold;
-                    font-size: 1.1rem;
-                }
-
-                .why-exists-section {
-                    padding: 4rem 20px;
-                    background-color: var(--bg-dark);
-                    text-align: center;
-                }
-                .why-content {
-                    max-width: 800px;
-                    margin: 0 auto;
-                    border-left: 4px solid var(--primary-orange);
-                    padding-left: 2rem;
-                    text-align: left;
-                }
-                .why-content h2 {
-                    margin-bottom: 2rem;
-                    color: var(--text-light);
-                }
-                .why-content p {
-                    font-size: 1.2rem;
-                    color: var(--text-dim);
-                }
-
-                .services-grid {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-                    gap: 1.5rem;
-                    text-align: left;
-                }
-                .service-item {
-                    background: #000000;
-                    padding: 1.5rem;
-                    border-radius: 8px;
-                    color: #fff;
-                    font-weight: 500;
-                    transition: all 0.3s;
-                    border: 1px solid #333;
-                }
-                .service-item:hover {
-                    border-color: var(--primary-orange);
-                    transform: translateY(-5px);
-                }
-
-                .cta-actions {
                     display: flex;
-                    gap: 1.5rem;
-                    justify-content: center;
-                    margin-top: 2rem;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: var(--space-5);
+                }
+                .hp-about-hero h1 {
+                    margin: 0;
+                    font-size: clamp(2.1rem, 4.8vw, 3.4rem);
+                    line-height: 1.1;
+                    letter-spacing: -0.03em;
+                    color: var(--color-text);
+                }
+                .hp-about-accent { color: var(--color-primary); }
+                .hp-about-lead {
+                    margin: 0;
+                    max-width: 680px;
+                    font-size: var(--text-lg);
+                    color: var(--color-text-muted);
+                    line-height: 1.6;
                 }
 
-                .community-section {
-                   padding: 4rem 20px;
-                   max-width: 1200px;
-                   margin: 0 auto;
-                   text-align: center;
+                /* Sections */
+                .hp-about-section {
+                    max-width: 1140px;
+                    margin: 0 auto;
+                    padding: 72px var(--space-5) 0;
                 }
-                .community-grid {
-                   display: grid;
-                   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-                   gap: 2rem;
-                   text-align: left;
+                .hp-section-head {
+                    max-width: 680px;
+                    margin: 0 auto var(--space-8);
+                    text-align: center;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: var(--space-2);
                 }
-                .community-card h3 {
-                   color: white !important;
+                .hp-eyebrow-label {
+                    font-size: var(--text-xs);
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.1em;
+                    color: var(--color-primary);
                 }
-                .service-card {
-                    background: #000000;
-                    border: 1px solid #333;
-                    transition: all 0.3s ease;
-                    text-align: left;
-                }
-                .service-card:hover {
-                    border-color: var(--primary-orange);
-                    transform: translateY(-5px);
-                    box-shadow: 0 10px 20px rgba(0,0,0,0.5);
-                }
-                .service-icon {
-                    color: var(--primary-orange);
-                    margin-right: 10px;
-                    font-size: 1.2em;
-                    vertical-align: middle;
+                .hp-section-head h2,
+                .hp-story-col h2 {
+                    margin: 0;
+                    font-size: clamp(1.6rem, 3vw, 2.3rem);
+                    color: var(--color-text);
+                    letter-spacing: -0.02em;
                 }
 
-                /* --- Animation Styles --- */
+                /* Story & Mission/Vision */
+                .hp-story-grid {
+                    display: grid;
+                    grid-template-columns: 1.1fr 0.9fr;
+                    gap: var(--space-8);
+                    align-items: start;
+                }
+                .hp-story-col {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-story-col p {
+                    margin: 0;
+                    font-size: var(--text-base);
+                    color: var(--color-text-muted);
+                    line-height: 1.7;
+                }
+                .hp-pullquote {
+                    margin: var(--space-2) 0 0;
+                    padding: var(--space-4) var(--space-5);
+                    border-left: 3px solid var(--color-primary);
+                    background: var(--color-surface-elevated);
+                    border-radius: 0 var(--radius) var(--radius) 0;
+                    font-size: var(--text-base);
+                    color: var(--color-text);
+                    line-height: 1.6;
+                }
+                .hp-mv-col {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
+                }
+                .hp-mv-card {
+                    border-radius: var(--radius);
+                    padding: var(--space-6);
+                    display: flex;
+                    flex-direction: column;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                }
+                .hp-mv-card.is-black {
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border);
+                }
+                .hp-mv-card.is-white {
+                    background: var(--color-surface-white);
+                    color: var(--color-text-on-white);
+                    box-shadow: var(--shadow-md);
+                }
+                .hp-mv-card h3 { margin: 0; font-size: var(--text-xl); }
+                .hp-mv-card.is-black p { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); line-height: 1.6; }
+                .hp-mv-card.is-white ul {
+                    list-style: none;
+                    margin: 0;
+                    padding: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-2);
+                }
+                .hp-mv-card.is-white li {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    font-size: var(--text-sm);
+                    font-weight: 500;
+                    color: rgba(0, 0, 0, 0.85);
+                }
+                .ic-orange { color: var(--color-primary); flex-shrink: 0; }
 
-                /* Base Reveal: Fades in and moves up */
-                .reveal-up {
-                    opacity: 0;
-                    transform: translateY(30px);
-                    transition: opacity 0.8s ease-out, transform 0.8s ease-out;
-                    will-change: opacity, transform;
+                /* Who We Serve */
+                .hp-serve-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: var(--space-5);
                 }
-                .reveal-up.in-view {
-                    opacity: 1;
-                    transform: translateY(0);
+                .hp-serve-card {
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-6);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-4);
                 }
-
-                /* Section Divider: Expands width from 0 */
-                .section-divider {
-                    height: 3px;
-                    background: var(--primary-orange);
-                    width: 0;
-                    margin: 1.5rem auto;
-                    transition: width 1s ease-out;
-                    border-radius: 2px;
+                .hp-serve-top {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: flex-start;
+                    gap: var(--space-2);
                 }
-                .section-divider.in-view {
-                    width: 80px; /* Expands to this width */
-                }
-
-                /* Staggered Items: List items, cards, etc. */
-                .stagger-item, .service-card, .value-card, .community-card {
-                    opacity: 0;
-                    transform: translateY(20px);
-                    transition: opacity 0.6s ease-out, transform 0.6s ease-out;
-                }
-                .stagger-item.in-view, 
-                .service-card.in-view, 
-                .value-card.in-view, 
-                .community-card.in-view {
-                    opacity: 1;
-                    transform: translateY(0);
+                .hp-serve-top h3 { margin: 0; font-size: var(--text-xl); }
+                .hp-serve-top p { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); line-height: 1.6; }
+                .hp-role-pills {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
                 }
 
-                /* Stagger Delays using nth-child for lists/grids */
-                .stagger-item:nth-child(1), .service-card:nth-child(1), .value-card:nth-child(1), .community-card:nth-child(1) { transition-delay: 0.1s; }
-                .stagger-item:nth-child(2), .service-card:nth-child(2), .value-card:nth-child(2), .community-card:nth-child(2) { transition-delay: 0.2s; }
-                .stagger-item:nth-child(3), .service-card:nth-child(3), .value-card:nth-child(3), .community-card:nth-child(3) { transition-delay: 0.3s; }
-                .stagger-item:nth-child(4), .service-card:nth-child(4), .value-card:nth-child(4), .community-card:nth-child(4) { transition-delay: 0.4s; }
-                .stagger-item:nth-child(5) { transition-delay: 0.5s; }
-                .stagger-item:nth-child(6) { transition-delay: 0.6s; }
-                .stagger-item:nth-child(7) { transition-delay: 0.7s; }
-                .stagger-item:nth-child(8) { transition-delay: 0.8s; }
-
-                /* Keyword Highlight: Transitions color or underline */
-                .highlight-anim {
-                    position: relative;
-                    color: inherit;
-                    transition: color 0.5s ease;
+                /* Culture Photos */
+                .hp-culture-rows {
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-8);
                 }
-                .highlight-anim.in-view {
-                    color: var(--primary-orange);
-                    text-shadow: 0 0 10px rgba(237, 80, 0, 0.4);
-                }
-                /* Optional underline effect for highlights */
-                .highlight-anim::after {
-                    content: '';
-                    position: absolute;
-                    bottom: -2px;
-                    left: 0;
-                    width: 0;
-                    height: 1px;
-                    background: var(--primary-orange);
-                    transition: width 0.8s ease-out 0.2s; /* delay slightly */
-                }
-                .highlight-anim.in-view::after {
-                    width: 100%;
-                }
-                
-                @media (max-width: 768px) {
-                    .split-layout {
-                        grid-template-columns: 1fr;
-                        gap: 2rem;
-                    }
-                    .about-header h1 {
-                        font-size: 2rem;
-                    }
-                    .culture-grid {
-                        grid-template-columns: 1fr !important;
-                    }
-                }
-
-                .culture-grid {
+                .hp-culture-row {
                     display: grid;
                     grid-template-columns: 1fr 1fr;
-                    gap: 2rem;
+                    gap: var(--space-8);
                     align-items: center;
-                    margin-top: 2rem;
                 }
-                .culture-img-wrapper {
+                .hp-culture-row.is-reversed .hp-culture-media { order: 2; }
+                .hp-culture-media {
+                    border-radius: var(--radius);
                     overflow: hidden;
-                    border-radius: 12px;
-                    border: 1px solid #333;
+                    border: 1px solid var(--color-border);
                 }
-                .culture-img {
+                .hp-culture-media img {
                     width: 100%;
-                    height: auto;
+                    height: 300px;
+                    object-fit: cover;
                     display: block;
-                    transition: transform 0.5s ease;
                 }
-                .culture-img-wrapper:hover .culture-img {
-                    transform: scale(1.05);
+                .hp-culture-copy h3 {
+                    margin: 0 0 var(--space-3);
+                    font-size: var(--text-xl);
+                    color: var(--color-text);
                 }
-                .culture-text {
-                    text-align: left;
-                    padding: 1rem;
+                .hp-culture-copy p {
+                    margin: 0;
+                    font-size: var(--text-base);
+                    color: var(--color-text-muted);
+                    line-height: 1.7;
                 }
-                .culture-text h3 {
-                    color: white;
-                    margin-bottom: 1rem;
-                    font-size: 1.5rem;
+
+                /* Values, Services & Community */
+                .hp-values-grid,
+                .hp-services-grid {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: var(--space-4);
                 }
-                .culture-text p {
-                    color: #ccc;
+                .hp-community-grid {
+                    display: grid;
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    gap: var(--space-5);
+                }
+                .hp-value-card,
+                .hp-service-card,
+                .hp-comm-card {
+                    background: var(--color-bg);
+                    border: 1px solid var(--color-border);
+                    border-radius: var(--radius);
+                    padding: var(--space-5);
+                    display: flex;
+                    flex-direction: column;
+                    gap: var(--space-3);
+                    transition: border-color 0.2s ease, transform 0.2s ease;
+                }
+                .hp-value-card:hover,
+                .hp-service-card:hover,
+                .hp-comm-card:hover {
+                    border-color: var(--color-primary);
+                    transform: translateY(-2px);
+                }
+                .hp-val-num {
+                    font-size: var(--text-xl);
+                    font-weight: 800;
+                    color: var(--color-primary);
+                }
+                .hp-service-icon {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: var(--radius);
+                    background: var(--color-primary-soft);
+                    border: 1px solid var(--color-primary-border);
+                    color: var(--color-primary);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: var(--text-lg);
+                }
+                .hp-value-card h3,
+                .hp-service-card h3,
+                .hp-comm-card h3 {
+                    margin: 0;
+                    font-size: var(--text-base);
+                    color: var(--color-text);
+                }
+                .hp-value-card p,
+                .hp-service-card p,
+                .hp-comm-card p {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                    line-height: 1.55;
+                }
+
+                /* Closing CTA */
+                .hp-about-cta-wrap {
+                    max-width: 1140px;
+                    margin: 72px auto 0;
+                    padding: 0 var(--space-5);
+                }
+                .hp-about-cta-card {
+                    background: var(--color-surface-white);
+                    color: var(--color-text-on-white);
+                    border-radius: var(--radius);
+                    padding: var(--space-8);
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: var(--space-6);
+                    flex-wrap: wrap;
+                }
+                .hp-about-cta-copy {
+                    max-width: 560px;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: flex-start;
+                    gap: var(--space-3);
+                }
+                .hp-about-cta-copy h2 {
+                    margin: 0;
+                    font-size: clamp(1.5rem, 3vw, 2.1rem);
+                    color: var(--color-text-on-white);
+                }
+                .hp-about-cta-copy p {
+                    margin: 0;
+                    font-size: var(--text-sm);
+                    color: rgba(0, 0, 0, 0.78);
                     line-height: 1.6;
+                }
+                .hp-about-cta-btns {
+                    display: flex;
+                    gap: var(--space-3);
+                    flex-wrap: wrap;
+                }
+
+                @media (max-width: 1024px) {
+                    .hp-values-grid,
+                    .hp-services-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+                }
+
+                @media (max-width: 840px) {
+                    .hp-story-grid,
+                    .hp-serve-grid,
+                    .hp-culture-row,
+                    .hp-community-grid {
+                        grid-template-columns: 1fr;
+                    }
+                    .hp-culture-row.is-reversed .hp-culture-media { order: 0; }
+                }
+
+                @media (max-width: 480px) {
+                    .hp-about-hero { padding: 116px var(--space-4) 48px; }
+                    .hp-about-section { padding: 52px var(--space-4) 0; }
+                    .hp-values-grid,
+                    .hp-services-grid { grid-template-columns: 1fr; }
+                    .hp-about-cta-card { padding: var(--space-6); }
+                    .hp-about-cta-btns { width: 100%; }
+                    .hp-about-cta-btns button { width: 100%; }
                 }
             `}</style>
         </div>
