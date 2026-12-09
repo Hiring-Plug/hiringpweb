@@ -16,6 +16,7 @@ import {
 import { parseMarkdown } from '../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../utils/jobTracking';
 import { savePendingApply } from '../utils/pendingApply';
+import { sortJobsHotFirst } from '../utils/jobSorting';
 import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
@@ -60,7 +61,7 @@ const Projects = () => {
         () =>
             projects
                 .filter((job) => !String(job.id).startsWith('mock-') && Boolean(job.project_id))
-                .sort((a, b) => Number(Boolean(b.is_high_demand)) - Number(Boolean(a.is_high_demand))),
+                .sort(sortJobsHotFirst),
         [projects],
     );
 

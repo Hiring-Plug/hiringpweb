@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { getPendingApply } from '../utils/pendingApply';
+import { isBusinessEmail, validateProjectEmail } from '../utils/businessEmail';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
 import logo from '../assets/banner-dark-transparent.png';
@@ -147,6 +148,15 @@ const Signup = () => {
             return;
         }
 
+        const normalizedEmail = formData.email.trim().toLowerCase();
+        if (formData.role === 'project') {
+            const emailCheck = validateProjectEmail(normalizedEmail);
+            if (!emailCheck.valid) {
+                setError(emailCheck.error);
+                return;
+            }
+        }
+
         setLoading(true);
 
         try {
@@ -163,7 +173,6 @@ const Signup = () => {
                 }
             }
 
-            const normalizedEmail = formData.email.trim().toLowerCase();
             await requestSignupOtp(normalizedEmail, formData.password, {
                 username: cleanUsername,
                 role: formData.role,
@@ -506,15 +515,31 @@ const Signup = () => {
 
                                 <div className="form-row">
                                     <div className="input-group">
-                                        <label>Email Address</label>
+                                        <label>{formData.role === 'project' ? 'Business Email Address' : 'Email Address'}</label>
                                         <input
                                             name="email"
                                             type="email"
                                             value={formData.email}
                                             onChange={handleChange}
                                             required
-                                            placeholder="you@example.com"
+                                            placeholder={formData.role === 'project' ? 'you@company.com' : 'you@example.com'}
                                         />
+                                        {formData.role === 'project' && (
+                                            <span
+                                                style={{
+                                                    fontSize: '0.75rem',
+                                                    color:
+                                                        formData.email.includes('@') && !isBusinessEmail(formData.email)
+                                                            ? '#ff6b6b'
+                                                            : '#aaa',
+                                                    marginTop: '2px',
+                                                }}
+                                            >
+                                                {formData.email.includes('@') && !isBusinessEmail(formData.email)
+                                                    ? 'Personal email providers (Gmail, Yahoo, Outlook, etc.) cannot be used for Project accounts.'
+                                                    : 'Business email required for Project accounts (e.g. name@company.com).'}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
 

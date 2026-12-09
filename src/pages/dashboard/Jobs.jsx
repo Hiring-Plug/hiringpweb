@@ -14,6 +14,7 @@ import RichTextEditor from '../../components/RichTextEditor';
 import { parseMarkdown } from '../../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
 import { savePendingApply } from '../../utils/pendingApply';
+import { sortJobsHotFirst } from '../../utils/jobSorting';
 import {
     FaBriefcase,
     FaMoneyBillWave,
@@ -170,7 +171,10 @@ const Jobs = () => {
     }, [location]);
 
     const liveJobs = useMemo(
-        () => projects.filter((p) => !String(p.id).startsWith('mock-')),
+        () =>
+            projects
+                .filter((p) => !String(p.id).startsWith('mock-'))
+                .sort(sortJobsHotFirst),
         [projects],
     );
 

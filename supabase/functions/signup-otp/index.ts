@@ -9,6 +9,72 @@ const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const OTP_RE = /^\d{6}$/;
 
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'passport.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.fr',
+  'yahoo.de',
+  'yahoo.ca',
+  'yahoo.in',
+  'ymail.com',
+  'rocketmail.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com',
+  'protonmail.ch',
+  'pm.me',
+  'tutanota.com',
+  'tuta.io',
+  'tuta.com',
+  'zoho.com',
+  'zohomail.com',
+  'gmx.com',
+  'gmx.de',
+  'gmx.net',
+  'mail.com',
+  'aol.com',
+  'aim.com',
+  'fastmail.com',
+  'fastmail.fm',
+  'hey.com',
+  'duck.com',
+  'yandex.com',
+  'yandex.ru',
+  'ya.ru',
+  'mail.ru',
+  'inbox.ru',
+  'list.ru',
+  'bk.ru',
+  'wallet.local',
+  'mailinator.com',
+  'guerrillamail.com',
+  'tempmail.com',
+  '10minutemail.com',
+  'yopmail.com',
+  'sharklasers.com',
+  'trashmail.com',
+  'throwawaymail.com',
+  'getnada.com',
+  'temp-mail.org',
+  'dispostable.com',
+]);
+
+function isBusinessEmail(email: string): boolean {
+  const atIndex = email.lastIndexOf('@');
+  if (atIndex === -1) return false;
+  const domain = email.slice(atIndex + 1).toLowerCase();
+  return Boolean(domain) && !FREE_EMAIL_DOMAINS.has(domain);
+}
+
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://www.hiringplug.xyz',
   'https://hiringplug.xyz',
@@ -261,6 +327,13 @@ serve(async (req) => {
         const username = typeof body?.username === 'string' ? body.username.trim() : '';
         const role = body?.role === 'project' ? 'project' : 'talent';
         const primarySkill = typeof body?.primary_skill === 'string' ? body.primary_skill.trim() : '';
+
+        if (role === 'project' && !isBusinessEmail(rawEmail)) {
+          return jsonResponse({
+            error: 'Project accounts must use a company or business email address (personal providers like Gmail, Yahoo, or Outlook are not allowed).',
+            code: 'BUSINESS_EMAIL_REQUIRED',
+          }, 400, corsHeaders);
+        }
 
         if (!password || password.length < 8) {
           return jsonResponse({

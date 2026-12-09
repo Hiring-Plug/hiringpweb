@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/useAuth';
+import { useData } from '../context/useData';
 import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import RichTextEditor from '../components/RichTextEditor';
@@ -13,6 +14,7 @@ import {
 
 const Admin = () => {
     const { user, signOut } = useAuth();
+    const { refreshData } = useData();
     const { showToast } = useToast();
     const navigate = useNavigate();
 
@@ -178,6 +180,7 @@ const Admin = () => {
             setUploadedLogo(null);
             setLogoPreview(null);
             fetchJobs();
+            if (refreshData) refreshData();
         } catch (error) {
             console.error('Error saving job:', error);
             showToast('Error saving job: ' + error.message, 'error');
@@ -196,6 +199,7 @@ const Admin = () => {
                 if (error) throw error;
                 showToast('Job deleted successfully.', 'success');
                 fetchJobs();
+                if (refreshData) refreshData();
                 fetchApplications();
                 if (selectedApplicant?.job_id === id) {
                     setSelectedApplicant(null);

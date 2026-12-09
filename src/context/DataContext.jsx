@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { FaBitcoin, FaEthereum, FaLayerGroup, FaGamepad, FaWallet, FaGlobe } from 'react-icons/fa';
 import { supabase } from '../supabaseClient';
 import { DataContext } from './useData';
+import { sortJobsHotFirst } from '../utils/jobSorting';
 
 const safeReadStorage = (key, fallback) => {
     try {
@@ -142,6 +143,7 @@ export const DataProvider = ({ children }) => {
                 .from('jobs')
                 .select('*')
                 .eq('status', 'open')
+                .order('is_high_demand', { ascending: false, nullsFirst: false })
                 .order('created_at', { ascending: false });
 
             if (jobsError) {
@@ -172,6 +174,7 @@ export const DataProvider = ({ children }) => {
                     location: job.location,
                     type: job.type,
                     salary: job.salary_range,
+                    created_at: job.created_at,
                     posted: new Date(job.created_at).toLocaleDateString(),
                     tags: job.tags || [],
                     description: job.description,
@@ -183,6 +186,7 @@ export const DataProvider = ({ children }) => {
                 };
             });
 
+            mapped.sort(sortJobsHotFirst);
             setDbProjects(mapped);
         } catch (err) {
             console.error('Exception fetching jobs:', err);
