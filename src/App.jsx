@@ -25,6 +25,7 @@ import Jobs from './pages/dashboard/Jobs'
 import JobDetail from './pages/dashboard/JobDetail'
 import Applications from './pages/dashboard/Applications'
 import Settings from './pages/dashboard/Settings'
+import ProjectVerification from './pages/dashboard/ProjectVerification'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
 import ScrollToTop from './components/ScrollToTop'
@@ -34,6 +35,7 @@ import { ToastProvider } from './context/ToastContext'
 import { ConfirmProvider } from './components/ConfirmDialog'
 import { useAuth } from './context/useAuth'
 import { getPendingApply } from './utils/pendingApply'
+import { captureReferralFromUrl } from './utils/referral'
 
 import { WagmiProvider } from 'wagmi'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -41,6 +43,14 @@ import { RainbowKitProvider, darkTheme } from '@rainbow-me/rainbowkit'
 import { config } from './utils/wagmi'
 
 const queryClient = new QueryClient()
+
+function ReferralCaptureHandler() {
+  const { search } = useLocation();
+  useEffect(() => {
+    captureReferralFromUrl(search);
+  }, [search]);
+  return null;
+}
 
 // Sub-component to handle global redirects, placed INSIDE AuthProvider
 function AuthRedirectHandler() {
@@ -123,6 +133,7 @@ function App() {
             <DataProvider>
               <AuthProvider>
                 <AuthRedirectHandler />
+                <ReferralCaptureHandler />
                 <ToastProvider>
                   <ConfirmProvider>
                     <ScrollToTop />
@@ -165,6 +176,7 @@ function App() {
                             <Route path="jobs" element={<Jobs />} />
                             <Route path="jobs/:id" element={<JobDetail />} />
                             <Route path="applications" element={<Applications />} />
+                            <Route path="verification" element={<ProjectVerification />} />
                             <Route path="settings" element={<Settings />} />
                             {/* Redirect /app to /app/dashboard */}
                             <Route index element={<Navigate to="dashboard" replace />} />

@@ -124,6 +124,25 @@ serve(async (req) => {
                     headers: { ...corsHeaders, "Content-Type": "application/json" },
                 });
             }
+
+            // Skip email if recipient was active online within the last 2 minutes
+            const { data: recipProfile } = await supabaseClient
+                .from("profiles")
+                .select("last_seen_at")
+                .eq("id", recipientUserId)
+                .maybeSingle();
+
+            const lastSeenMs = recipProfile?.last_seen_at ? Date.parse(recipProfile.last_seen_at) : 0;
+            const isRecentlyOnline =
+                Boolean(data?.recipientOnline) ||
+                (lastSeenMs > 0 && Date.now() - lastSeenMs < 2 * 60 * 1000);
+
+            if (isRecentlyOnline) {
+                return new Response(
+                    JSON.stringify({ success: true, skipped: true, message: "Recipient is online" }),
+                    { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+                );
+            }
         } else if (template === "NEW_APPLICATION") {
             let appQuery = supabaseClient
                 .from("applications")

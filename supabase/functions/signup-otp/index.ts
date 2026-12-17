@@ -325,8 +325,10 @@ serve(async (req) => {
       } else if (action === 'send') {
         const password = typeof body?.password === 'string' ? body.password : '';
         const username = typeof body?.username === 'string' ? body.username.trim() : '';
-        const role = body?.role === 'project' ? 'project' : 'talent';
+        const role = body?.role === 'project' ? 'project' : body?.role === 'bd' ? 'bd' : 'talent';
         const primarySkill = typeof body?.primary_skill === 'string' ? body.primary_skill.trim() : '';
+        const referralCode = typeof body?.referral_code === 'string' ? body.referral_code.trim().toUpperCase() : '';
+        const bdWalletAddress = typeof body?.bd_wallet_address === 'string' ? body.bd_wallet_address.trim() : '';
 
         if (role === 'project' && !isBusinessEmail(rawEmail)) {
           return jsonResponse({
@@ -356,7 +358,9 @@ serve(async (req) => {
               username: username || existingUser.user_metadata?.username,
               role,
               primary_skill: primarySkill,
-              onboarding_completed: false,
+              referral_code: referralCode || existingUser.user_metadata?.referral_code || '',
+              bd_wallet_address: bdWalletAddress || existingUser.user_metadata?.bd_wallet_address || '',
+              onboarding_completed: role === 'bd',
             },
           });
           if (updateErr) throw updateErr;
@@ -370,7 +374,9 @@ serve(async (req) => {
               username,
               role,
               primary_skill: primarySkill,
-              onboarding_completed: false,
+              referral_code: referralCode,
+              bd_wallet_address: bdWalletAddress,
+              onboarding_completed: role === 'bd',
             },
           });
           if (createErr) throw createErr;
@@ -527,27 +533,76 @@ serve(async (req) => {
       });
       if (confirmErr) throw confirmErr;
 
-      // Ensure profile record exists without overwriting an existing user's profile
+      // Ensure profile record exists and has BD / referral fields populated
+      // (a handle_new_user trigger may have already created the row during createUser)
       const { data: existingProfile } = await supabaseAdmin
         .from('profiles')
-        .select('id')
+        .select('id, bd_referral_code, bd_wallet_address, referred_by_bd_id')
         .eq('id', authUser.id)
         .maybeSingle();
 
+      const meta = authUser.user_metadata || {};
+      const userRole = meta.role || 'talent';
+      let generatedBdCode: string | null = existingProfile?.bd_referral_code || null;
+      if (userRole === 'bd' && !generatedBdCode) {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const bytes = new Uint8Array(6);
+        crypto.getRandomValues(bytes);
+        generatedBdCode = 'HP' + Array.from(bytes).map((b) => chars[b % chars.length]).join('');
+      }
+
+      let referredByBdId: string | null = existingProfile?.referred_by_bd_id || null;
+      let referredAt: string | null = null;
+      if (userRole === 'project' && !referredByBdId && meta.referral_code) {
+        const { data: bdRow } = await supabaseAdmin
+          .from('profiles')
+          .select('id')
+          .ilike('bd_referral_code', String(meta.referral_code).trim())
+          .eq('role', 'bd')
+          .neq('id', authUser.id)
+          .maybeSingle();
+        if (bdRow?.id) {
+          referredByBdId = bdRow.id;
+          referredAt = nowIso;
+        }
+      }
+
       if (!existingProfile) {
-        const meta = authUser.user_metadata || {};
         const { error: profileErr } = await supabaseAdmin
           .from('profiles')
           .insert([{
             id: authUser.id,
             username: meta.username || rawEmail.split('@')[0],
-            role: meta.role || 'talent',
+            role: userRole,
             primary_skill: meta.primary_skill || '',
+            bd_referral_code: generatedBdCode,
+            bd_wallet_address: userRole === 'bd' && meta.bd_wallet_address ? meta.bd_wallet_address : null,
+            referred_by_bd_id: referredByBdId,
+            referred_at: referredAt,
             updated_at: nowIso,
           }]);
 
         if (profileErr) {
           console.error('[signup-otp] Profile insert error:', profileErr.message);
+        }
+      } else {
+        const patch: Record<string, unknown> = { role: userRole, updated_at: nowIso };
+        if (userRole === 'bd' && generatedBdCode && !existingProfile.bd_referral_code) {
+          patch.bd_referral_code = generatedBdCode;
+        }
+        if (userRole === 'bd' && meta.bd_wallet_address && !existingProfile.bd_wallet_address) {
+          patch.bd_wallet_address = meta.bd_wallet_address;
+        }
+        if (userRole === 'project' && referredByBdId && !existingProfile.referred_by_bd_id) {
+          patch.referred_by_bd_id = referredByBdId;
+          patch.referred_at = referredAt;
+        }
+        const { error: updateProfErr } = await supabaseAdmin
+          .from('profiles')
+          .update(patch)
+          .eq('id', authUser.id);
+        if (updateProfErr) {
+          console.error('[signup-otp] Profile update error:', updateProfErr.message);
         }
       }
 

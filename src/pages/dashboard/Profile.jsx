@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../context/useToast';
 import { supabase } from '../../supabaseClient';
@@ -9,6 +9,10 @@ import Button from '../../components/Button';
 import Card from '../../components/Card';
 import Badge from '../../components/Badge';
 import Skeleton from '../../components/Skeleton';
+import VerificationBadge from '../../components/VerificationBadge';
+import ProjectVerificationCard from '../../components/ProjectVerificationCard';
+import BdProfile from './BdProfile';
+import { FaShieldAlt } from 'react-icons/fa';
 import {
     FaMapMarkerAlt,
     FaLink,
@@ -31,7 +35,7 @@ import {
     FaFileAlt,
     FaCamera,
 } from 'react-icons/fa';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import blucmk from '../../assets/blucmk.png';
 import goldcmk from '../../assets/goldcmk.png';
 
@@ -50,6 +54,8 @@ const EMPTY_PROFILE = {
     services: '',
     tvl: '',
     funding: '',
+    stage: '',
+    team_size: '',
     social_links: {
         twitter: '',
         linkedin: '',
@@ -59,29 +65,59 @@ const EMPTY_PROFILE = {
     custom_metrics: {},
 };
 
+const STAGE_OPTIONS = [
+    'Idea / Pre-seed',
+    'MVP / Testnet',
+    'Live / Mainnet',
+    'Growth / Scaling',
+];
+
+const TEAM_SIZE_OPTIONS = [
+    '1-5',
+    '6-15',
+    '16-50',
+    '51-200',
+    '200+',
+];
+
 const Profile = () => {
     const { user } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
 
-    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+    const role = user?.user_metadata?.role === 'project'
+        ? 'project'
+        : user?.user_metadata?.role === 'bd'
+            ? 'bd'
+            : 'talent';
     const isProject = role === 'project';
+    const isBd = role === 'bd';
 
     const [loading, setLoading] = useState(true);
     const [savingSection, setSavingSection] = useState(null);
     const [profile, setProfile] = useState(EMPTY_PROFILE);
     const [followCounts, setFollowCounts] = useState({ followers: 0, following: 0 });
     const [jobs, setJobs] = useState([]);
+    const [verification, setVerification] = useState(null);
 
-    // Inline editing state: 'about' | 'skills' | 'experience' | 'education' | 'links' | null
+    // Inline editing state: 'about' | 'skills' | 'experience' | 'education' | 'links' | 'metrics' | null
     const [editingSection, setEditingSection] = useState(null);
-    const [draftAbout, setDraftAbout] = useState({ full_name: '', primary_skill: '', location: '', bio: '' });
+    const [draftAbout, setDraftAbout] = useState({ username: '', full_name: '', primary_skill: '', location: '', bio: '' });
     const [draftSkills, setDraftSkills] = useState([]);
     const [skillInput, setSkillInput] = useState('');
     const [draftServices, setDraftServices] = useState('');
     const [draftExperience, setDraftExperience] = useState([]);
     const [draftEducation, setDraftEducation] = useState([]);
     const [draftLinks, setDraftLinks] = useState({ website: '', twitter: '', linkedin: '', telegram: '', discord: '' });
+    const [draftMetrics, setDraftMetrics] = useState({ stage: '', team_size: '', funding: '', tvl: '' });
+
+    const avatarInputRef = useRef(null);
+    const aboutSectionRef = useRef(null);
+    const skillsSectionRef = useRef(null);
+    const linksSectionRef = useRef(null);
+    const metricsSectionRef = useRef(null);
+    const autoOpenedMissingRef = useRef(false);
 
     // Avatar upload
     const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -140,6 +176,8 @@ const Profile = () => {
                 services: profileRow?.services || '',
                 tvl: profileRow?.tvl || '',
                 funding: profileRow?.funding || '',
+                stage: profileRow?.custom_metrics?.stage || '',
+                team_size: profileRow?.custom_metrics?.team_size || '',
                 social_links: {
                     twitter: profileRow?.social_links?.twitter || '',
                     linkedin: profileRow?.social_links?.linkedin || '',
@@ -150,12 +188,20 @@ const Profile = () => {
             });
 
             if (isProject) {
-                const { data: projectJobs } = await supabase
-                    .from('jobs')
-                    .select('id, title, type, location')
-                    .eq('project_id', user.id)
-                    .eq('status', 'open');
+                const [{ data: projectJobs }, { data: verifData }] = await Promise.all([
+                    supabase
+                        .from('jobs')
+                        .select('id, title, type, location')
+                        .eq('project_id', user.id)
+                        .eq('status', 'open'),
+                    supabase
+                        .from('project_verifications')
+                        .select('*')
+                        .eq('project_id', user.id)
+                        .maybeSingle(),
+                ]);
                 setJobs(projectJobs || []);
+                setVerification(verifData || null);
             }
         } catch (err) {
             console.error('Error loading profile:', err);
@@ -187,6 +233,7 @@ const Profile = () => {
 
             setProfile((prev) => ({ ...prev, ...nextLocalState }));
             setEditingSection(null);
+            window.dispatchEvent(new CustomEvent('hp-profile-updated'));
             showToast('Profile updated!', 'success');
         } catch (err) {
             showToast(err.message || 'Could not save changes.', 'error');
@@ -216,34 +263,35 @@ const Profile = () => {
     };
 
     // Open inline editors
-    const openAboutEdit = () => {
+    const openAboutEdit = useCallback(() => {
         setDraftAbout({
+            username: profile.username,
             full_name: profile.full_name,
             primary_skill: profile.primary_skill,
             location: profile.location,
             bio: profile.bio,
         });
         setEditingSection('about');
-    };
+    }, [profile.username, profile.full_name, profile.primary_skill, profile.location, profile.bio]);
 
-    const openSkillsEdit = () => {
+    const openSkillsEdit = useCallback(() => {
         setDraftSkills([...profile.skills]);
         setDraftServices(profile.services);
         setSkillInput('');
         setEditingSection('skills');
-    };
+    }, [profile.skills, profile.services]);
 
-    const openExperienceEdit = () => {
+    const openExperienceEdit = useCallback(() => {
         setDraftExperience(profile.experience.map((e) => ({ ...e })));
         setEditingSection('experience');
-    };
+    }, [profile.experience]);
 
     const openEducationEdit = () => {
         setDraftEducation(profile.education.map((e) => ({ ...e })));
         setEditingSection('education');
     };
 
-    const openLinksEdit = () => {
+    const openLinksEdit = useCallback(() => {
         setDraftLinks({
             website: profile.website,
             twitter: profile.social_links.twitter,
@@ -252,7 +300,17 @@ const Profile = () => {
             discord: profile.social_links.discord,
         });
         setEditingSection('links');
-    };
+    }, [profile.website, profile.social_links]);
+
+    const openMetricsEdit = useCallback(() => {
+        setDraftMetrics({
+            stage: profile.stage || profile.custom_metrics?.stage || '',
+            team_size: profile.team_size || profile.custom_metrics?.team_size || '',
+            funding: profile.funding || '',
+            tvl: profile.tvl || '',
+        });
+        setEditingSection('metrics');
+    }, [profile.stage, profile.team_size, profile.custom_metrics, profile.funding, profile.tvl]);
 
     const handleShare = () => {
         if (!profile.username) return;
@@ -316,20 +374,46 @@ const Profile = () => {
 
     const { percentage: completionPct, missingFields } = calculateProfileCompletion(profile, role);
 
-    const handleMissingItemClick = (label) => {
+    const handleMissingItemClick = useCallback((label) => {
         const lower = label.toLowerCase();
-        if (lower.includes('name') || lower.includes('location') || lower.includes('headline') || lower.includes('bio') || lower.includes('category') || lower.includes('about')) {
+        const scrollToRef = (ref) => {
+            setTimeout(() => {
+                ref?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 60);
+        };
+
+        if (lower.includes('logo') || lower.includes('avatar')) {
+            avatarInputRef.current?.click();
+        } else if (lower.includes('stage') || lower.includes('team size') || lower.includes('funding') || lower.includes('tvl')) {
+            openMetricsEdit();
+            scrollToRef(metricsSectionRef);
+        } else if (lower.includes('name') || lower.includes('handle') || lower.includes('location') || lower.includes('country') || lower.includes('headline') || lower.includes('bio') || lower.includes('category') || lower.includes('about')) {
             openAboutEdit();
-        } else if (lower.includes('skill')) {
+            scrollToRef(aboutSectionRef);
+        } else if (lower.includes('skill') || lower.includes('service')) {
             openSkillsEdit();
+            scrollToRef(skillsSectionRef);
         } else if (lower.includes('experience')) {
             openExperienceEdit();
         } else if (lower.includes('link') || lower.includes('website')) {
             openLinksEdit();
-        } else {
-            navigate('/app/settings');
+            scrollToRef(linksSectionRef);
         }
-    };
+    }, [openMetricsEdit, openAboutEdit, openSkillsEdit, openExperienceEdit, openLinksEdit]);
+
+    // When arriving via "Complete Profile →" (/app/profile?complete=1), open the first missing item directly
+    useEffect(() => {
+        if (loading || autoOpenedMissingRef.current) return;
+        if (searchParams.get('complete') === '1' && missingFields.length > 0) {
+            autoOpenedMissingRef.current = true;
+            handleMissingItemClick(missingFields[0]);
+            setSearchParams({}, { replace: true });
+        }
+    }, [loading, searchParams, missingFields, handleMissingItemClick, setSearchParams]);
+
+    if (isBd) {
+        return <BdProfile />;
+    }
 
     const displayName = profile.full_name || profile.username || 'Member';
 
@@ -351,7 +435,7 @@ const Profile = () => {
                         <span className="hp-avatar-overlay">
                             {uploadingAvatar ? <FaSpinner className="spin" size={14} /> : <FaCamera size={14} />}
                         </span>
-                        <input type="file" accept="image/*" onChange={handleAvatarUpload} disabled={uploadingAvatar} hidden />
+                        <input ref={avatarInputRef} type="file" accept="image/*" onChange={handleAvatarUpload} disabled={uploadingAvatar} hidden />
                     </label>
 
                     <div className="hp-identity-text">
@@ -361,10 +445,11 @@ const Profile = () => {
                             ) : (
                                 <>
                                     <h1>{displayName}</h1>
-                                    <img
-                                        src={isProject ? goldcmk : blucmk}
-                                        alt="Verified"
-                                        className="hp-verified-icon"
+                                    <VerificationBadge
+                                        isProject={isProject}
+                                        verification={verification}
+                                        goldcmkSrc={goldcmk}
+                                        blucmkSrc={blucmk}
                                     />
                                     <Badge variant="orange">{isProject ? 'Project' : 'Talent'}</Badge>
                                 </>
@@ -421,6 +506,27 @@ const Profile = () => {
                 </div>
             </section>
 
+            {/* Friendly Verification Prompt for Unverified Projects */}
+            {isProject && !loading && verification?.status !== 'verified' && (
+                <Card interactive={false} style={{ borderColor: 'var(--color-primary-border)', background: 'var(--color-primary-soft)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                            <FaShieldAlt style={{ color: 'var(--color-primary)', flexShrink: 0 }} size={18} />
+                            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>
+                                Your profile is live. Verify it to earn a badge and build trust with talent.
+                            </span>
+                        </div>
+                        <Button variant="primary" size="sm" onClick={() => navigate('/app/verification')}>
+                            {verification?.status === 'draft'
+                                ? 'Resume verification'
+                                : verification?.status === 'awaiting_payment'
+                                    ? 'View payment summary'
+                                    : 'Get verified'}
+                        </Button>
+                    </div>
+                </Card>
+            )}
+
             {/* Main 2-Column Layout */}
             <div className="hp-profile-grid">
                 {/* Left Column */}
@@ -448,6 +554,7 @@ const Profile = () => {
                     )}
 
                     {/* About Section */}
+                    <div ref={aboutSectionRef}>
                     <Card
                         title={isProject ? 'About Project' : 'About'}
                         interactive={false}
@@ -479,12 +586,22 @@ const Profile = () => {
                                         />
                                     </div>
                                 </div>
-                                <div className="hp-field">
-                                    <label>Location / Country</label>
-                                    <input
-                                        value={draftAbout.location}
-                                        onChange={(e) => setDraftAbout({ ...draftAbout, location: e.target.value })}
-                                    />
+                                <div className="hp-inline-grid">
+                                    <div className="hp-field">
+                                        <label>Handle</label>
+                                        <input
+                                            value={draftAbout.username}
+                                            onChange={(e) => setDraftAbout({ ...draftAbout, username: e.target.value })}
+                                            placeholder="yourhandle"
+                                        />
+                                    </div>
+                                    <div className="hp-field">
+                                        <label>Location / Country</label>
+                                        <input
+                                            value={draftAbout.location}
+                                            onChange={(e) => setDraftAbout({ ...draftAbout, location: e.target.value })}
+                                        />
+                                    </div>
                                 </div>
                                 <div className="hp-field">
                                     <label>Bio</label>
@@ -501,11 +618,23 @@ const Profile = () => {
                                         size="sm"
                                         disabled={savingSection === 'about'}
                                         onClick={() =>
-                                            saveProfileUpdates('about', draftAbout, draftAbout, {
+                                            saveProfileUpdates('about', {
+                                                username: draftAbout.username.trim(),
                                                 full_name: draftAbout.full_name,
                                                 primary_skill: draftAbout.primary_skill,
                                                 location: draftAbout.location,
                                                 bio: draftAbout.bio,
+                                            }, {
+                                                username: draftAbout.username.trim(),
+                                                full_name: draftAbout.full_name,
+                                                primary_skill: draftAbout.primary_skill,
+                                                location: draftAbout.location,
+                                                bio: draftAbout.bio,
+                                            }, {
+                                                username: draftAbout.username.trim(),
+                                                full_name: draftAbout.full_name,
+                                                primary_skill: draftAbout.primary_skill,
+                                                location: draftAbout.location,
                                             })
                                         }
                                     >
@@ -519,8 +648,10 @@ const Profile = () => {
                             </p>
                         )}
                     </Card>
+                    </div>
 
                     {/* Skills / Services Section */}
+                    <div ref={skillsSectionRef}>
                     <Card
                         title={isProject ? 'Services' : 'Skills'}
                         interactive={false}
@@ -627,8 +758,10 @@ const Profile = () => {
                             </div>
                         )}
                     </Card>
+                    </div>
 
                     {/* Links / Portfolio Section */}
+                    <div ref={linksSectionRef}>
                     <Card
                         title="Links & Portfolio"
                         interactive={false}
@@ -742,6 +875,7 @@ const Profile = () => {
                             </div>
                         )}
                     </Card>
+                    </div>
                 </div>
 
                 {/* Right Column */}
@@ -957,8 +1091,146 @@ const Profile = () => {
                             </Card>
                         </>
                     ) : (
-                        <Card
-                            title="Active Roles"
+                        <>
+                            <ProjectVerificationCard
+                                verification={verification}
+                                onVerificationUpdated={setVerification}
+                            />
+
+                            {/* Project Metrics (Stage, Team Size, Funding, TVL) */}
+                            <div ref={metricsSectionRef}>
+                            <Card
+                                title="Project Metrics"
+                                subtitle="Stage, team size, funding, and traction"
+                                interactive={false}
+                                action={
+                                    editingSection !== 'metrics' && (
+                                        <Button variant="ghost" size="sm" onClick={openMetricsEdit}>
+                                            <FaPen size={11} /> Edit
+                                        </Button>
+                                    )
+                                }
+                            >
+                                {editingSection === 'metrics' ? (
+                                    <div className="hp-inline-form">
+                                        <div className="hp-inline-grid">
+                                            <div className="hp-field">
+                                                <label>Project Stage</label>
+                                                <select
+                                                    value={draftMetrics.stage}
+                                                    onChange={(e) => setDraftMetrics({ ...draftMetrics, stage: e.target.value })}
+                                                    style={{
+                                                        width: '100%',
+                                                        padding: '10px 12px',
+                                                        borderRadius: 'var(--radius)',
+                                                        border: '1px solid var(--color-border-strong)',
+                                                        background: 'var(--color-surface-elevated)',
+                                                        color: 'var(--color-text)',
+                                                    }}
+                                                >
+                                                    <option value="" style={{ background: '#111' }}>Select stage</option>
+                                                    {STAGE_OPTIONS.map((opt) => (
+                                                        <option key={opt} value={opt} style={{ background: '#111' }}>{opt}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="hp-field">
+                                                <label>Team Size</label>
+                                                <select
+                                                    value={draftMetrics.team_size}
+                                                    onChange={(e) => setDraftMetrics({ ...draftMetrics, team_size: e.target.value })}
+                                                    style={{
+                                                        width: '100%',
+                                                        padding: '10px 12px',
+                                                        borderRadius: 'var(--radius)',
+                                                        border: '1px solid var(--color-border-strong)',
+                                                        background: 'var(--color-surface-elevated)',
+                                                        color: 'var(--color-text)',
+                                                    }}
+                                                >
+                                                    <option value="" style={{ background: '#111' }}>Select team size</option>
+                                                    {TEAM_SIZE_OPTIONS.map((opt) => (
+                                                        <option key={opt} value={opt} style={{ background: '#111' }}>{opt}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div className="hp-inline-grid">
+                                            <div className="hp-field">
+                                                <label>Funding</label>
+                                                <input
+                                                    value={draftMetrics.funding}
+                                                    onChange={(e) => setDraftMetrics({ ...draftMetrics, funding: e.target.value })}
+                                                    placeholder="e.g. Bootstrapped, Seed, $2M"
+                                                />
+                                            </div>
+                                            <div className="hp-field">
+                                                <label>TVL (Optional)</label>
+                                                <input
+                                                    value={draftMetrics.tvl}
+                                                    onChange={(e) => setDraftMetrics({ ...draftMetrics, tvl: e.target.value })}
+                                                    placeholder="e.g. $15M"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="hp-inline-actions">
+                                            <Button variant="ghost" size="sm" onClick={() => setEditingSection(null)}>Cancel</Button>
+                                            <Button
+                                                variant="primary"
+                                                size="sm"
+                                                disabled={savingSection === 'metrics'}
+                                                onClick={() => {
+                                                    const nextMetrics = {
+                                                        ...profile.custom_metrics,
+                                                        stage: draftMetrics.stage,
+                                                        team_size: draftMetrics.team_size,
+                                                    };
+                                                    saveProfileUpdates(
+                                                        'metrics',
+                                                        {
+                                                            funding: draftMetrics.funding.trim(),
+                                                            tvl: draftMetrics.tvl.trim(),
+                                                            custom_metrics: nextMetrics,
+                                                        },
+                                                        {
+                                                            stage: draftMetrics.stage,
+                                                            team_size: draftMetrics.team_size,
+                                                            funding: draftMetrics.funding.trim(),
+                                                            tvl: draftMetrics.tvl.trim(),
+                                                            custom_metrics: nextMetrics,
+                                                        },
+                                                    );
+                                                }}
+                                            >
+                                                {savingSection === 'metrics' ? 'Saving...' : 'Save'}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--space-3)' }}>
+                                        <div>
+                                            <span className="hp-muted" style={{ fontSize: 'var(--text-xs)' }}>Stage</span>
+                                            <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{profile.stage || 'Not set'}</div>
+                                        </div>
+                                        <div>
+                                            <span className="hp-muted" style={{ fontSize: 'var(--text-xs)' }}>Team Size</span>
+                                            <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{profile.team_size || 'Not set'}</div>
+                                        </div>
+                                        <div>
+                                            <span className="hp-muted" style={{ fontSize: 'var(--text-xs)' }}>Funding</span>
+                                            <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{profile.funding || 'Not set'}</div>
+                                        </div>
+                                        <div>
+                                            <span className="hp-muted" style={{ fontSize: 'var(--text-xs)' }}>TVL</span>
+                                            <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{profile.tvl || 'Not set'}</div>
+                                        </div>
+                                    </div>
+                                )}
+                            </Card>
+                            </div>
+
+                            <Card
+                                title="Active Roles"
                             interactive={false}
                             action={<Button variant="primary" size="sm" onClick={() => navigate('/app/jobs')}><FaPlus /> Post Job</Button>}
                         >
@@ -978,6 +1250,7 @@ const Profile = () => {
                                 </div>
                             )}
                         </Card>
+                        </>
                     )}
                 </div>
             </div>

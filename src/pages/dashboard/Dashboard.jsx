@@ -17,6 +17,7 @@ import {
     FaMoneyBillWave,
     FaPaperPlane,
     FaRocket,
+    FaShieldAlt,
 } from 'react-icons/fa';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
@@ -24,7 +25,9 @@ import Badge from '../../components/Badge';
 import EmptyState from '../../components/EmptyState';
 import Skeleton from '../../components/Skeleton';
 import ManageJobs from './ManageJobs';
+import BdDashboard from './BdDashboard';
 import { calculateProfileCompletion } from '../../utils/profileCompletion';
+import { getJobLimitState } from '../../config/verificationConfig';
 
 const STATUS_BADGE_VARIANT = {
     pending: 'warning',
@@ -36,8 +39,13 @@ const STATUS_BADGE_VARIANT = {
 const Dashboard = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
-    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+    const role = user?.user_metadata?.role === 'project'
+        ? 'project'
+        : user?.user_metadata?.role === 'bd'
+            ? 'bd'
+            : 'talent';
     const isProject = role === 'project';
+    const isBd = role === 'bd';
 
     const [loading, setLoading] = useState(true);
     const [profileCompletion, setProfileCompletion] = useState({ percentage: 0, missingFields: [] });
@@ -47,6 +55,8 @@ const Dashboard = () => {
     const [stats, setStats] = useState([]);
     const [openJobs, setOpenJobs] = useState([]);
     const [recentApps, setRecentApps] = useState([]);
+    const [verification, setVerification] = useState(null);
+    const [totalJobsPosted, setTotalJobsPosted] = useState(0);
 
     const fetchDashboardData = useCallback(async () => {
         if (!user?.id || !supabase) {
@@ -69,15 +79,24 @@ const Dashboard = () => {
             );
 
             if (isProject) {
-                const { count: jobCount } = await supabase
-                    .from('jobs')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('project_id', user.id);
+                const [{ count: jobCount }, { data: myJobs }, { data: verifData }] = await Promise.all([
+                    supabase
+                        .from('jobs')
+                        .select('*', { count: 'exact', head: true })
+                        .eq('project_id', user.id),
+                    supabase
+                        .from('jobs')
+                        .select('id')
+                        .eq('project_id', user.id),
+                    supabase
+                        .from('project_verifications')
+                        .select('status, last_step')
+                        .eq('project_id', user.id)
+                        .maybeSingle(),
+                ]);
 
-                const { data: myJobs } = await supabase
-                    .from('jobs')
-                    .select('id')
-                    .eq('project_id', user.id);
+                setVerification(verifData || null);
+                setTotalJobsPosted(Math.max(Number(profile?.total_jobs_posted) || 0, jobCount || 0));
 
                 const jobIds = myJobs?.map((j) => j.id) || [];
                 let appCount = 0;
@@ -194,7 +213,12 @@ const Dashboard = () => {
             },
         ];
 
+    if (isBd) {
+        return <BdDashboard />;
+    }
+
     const username = user?.user_metadata?.username || 'User';
+    const jobLimit = getJobLimitState(totalJobsPosted, verification);
 
     return (
         <div className="hp-dash">
@@ -206,6 +230,11 @@ const Dashboard = () => {
                         {isOnboardingComplete && (
                             <Badge variant="success">
                                 <FaCheckCircle size={11} /> Profile Complete
+                            </Badge>
+                        )}
+                        {isProject && !loading && !jobLimit.isVerified && (
+                            <Badge variant={jobLimit.isLimitReached ? 'warning' : 'default'}>
+                                {jobLimit.used} of {jobLimit.limit} free job posts used
                             </Badge>
                         )}
                     </div>
@@ -223,6 +252,7 @@ const Dashboard = () => {
                     <Button
                         variant="primary"
                         size="md"
+                        disabled={isProject && jobLimit.isLimitReached}
                         onClick={() => navigate('/app/jobs')}
                     >
                         {isProject ? <><FaPlusCircle /> Post a Job</> : <><FaBolt /> Find Work</>}
@@ -236,6 +266,40 @@ const Dashboard = () => {
                     </Button>
                 </div>
             </section>
+
+            {/* Friendly Verification / Job Limit Banner for Unverified Projects */}
+            {isProject && !loading && !jobLimit.isVerified && (
+                <Card
+                    interactive={false}
+                    style={{
+                        borderColor: 'var(--color-primary-border)',
+                        background: 'var(--color-primary-soft)',
+                    }}
+                >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                            <FaShieldAlt style={{ color: 'var(--color-primary)', flexShrink: 0 }} size={18} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>
+                                    {jobLimit.isLimitReached
+                                        ? `You've used your ${jobLimit.limit} free job posts. Verify your project to post more.`
+                                        : 'Your profile is live. Verify it to earn a badge and build trust with talent.'}
+                                </strong>
+                                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+                                    {jobLimit.used} of {jobLimit.limit} free job posts used
+                                </span>
+                            </div>
+                        </div>
+                        <Button variant="primary" size="sm" onClick={() => navigate('/app/verification')}>
+                            {verification?.status === 'draft'
+                                ? 'Resume verification'
+                                : verification?.status === 'awaiting_payment'
+                                    ? 'View payment summary'
+                                    : 'Get verified'}
+                        </Button>
+                    </div>
+                </Card>
+            )}
 
             {/* KPI Strip */}
             <section className="hp-kpi-grid" aria-label="Key metrics">
@@ -263,7 +327,7 @@ const Dashboard = () => {
                 {/* Left Column */}
                 <div className="hp-dash-main">
                     {isProject ? (
-                        <ManageJobs />
+                        <ManageJobs jobLimit={jobLimit} />
                     ) : (
                         <>
                             {/* Recommended Open Jobs */}

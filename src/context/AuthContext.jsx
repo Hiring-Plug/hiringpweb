@@ -85,6 +85,8 @@ export const AuthProvider = ({ children }) => {
             username: metadata?.username,
             role: metadata?.role,
             primary_skill: metadata?.primary_skill,
+            referral_code: metadata?.referral_code || '',
+            bd_wallet_address: metadata?.bd_wallet_address || '',
         });
     };
 

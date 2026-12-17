@@ -4,12 +4,14 @@ import { useData } from '../context/useData';
 import { supabase } from '../supabaseClient';
 import Button from '../components/Button';
 import RichTextEditor from '../components/RichTextEditor';
+import AdminBdAndVerifications from '../components/AdminBdAndVerifications';
 import { useToast } from '../context/useToast';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
     FaTrash, FaEdit, FaPlus, FaLock, FaUser, FaBriefcase, 
     FaComments, FaFilePdf, FaClock, FaCheck, FaTimes, FaGlobe, 
-    FaEnvelope, FaChevronDown, FaArrowLeft, FaBan, FaExternalLinkAlt, FaMousePointer, FaFire 
+    FaEnvelope, FaChevronDown, FaArrowLeft, FaBan, FaExternalLinkAlt, FaMousePointer, FaFire,
+    FaShieldAlt, FaCoins, FaCog
 } from 'react-icons/fa';
 
 const Admin = () => {
@@ -17,8 +19,11 @@ const Admin = () => {
     const { refreshData } = useData();
     const { showToast } = useToast();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const initialTab = searchParams.get('tab') || 'projects';
+    const highlightProjectId = searchParams.get('projectId') || '';
 
-    const [activeTab, setActiveTab] = useState('projects'); // projects, applicants
+    const [activeTab, setActiveTab] = useState(initialTab); // projects, applicants, verifications, bd_payouts, settings
     const [loadingData, setLoadingData] = useState(false);
 
     // Supabase Data States
@@ -167,12 +172,23 @@ const Admin = () => {
                 if (error) throw error;
                 showToast('Job updated successfully!', 'success');
             } else {
-                // Insert new job
-                const { error } = await supabase
-                    .from('jobs')
-                    .insert([jobData]);
-
-                if (error) throw error;
+                // Insert new job via create-job so all users receive the new-job email notification
+                const { data: fnData, error: fnError } = await supabase.functions.invoke('create-job', {
+                    body: jobData,
+                });
+                if (fnError) {
+                    let serverMsg = '';
+                    try {
+                        if (fnError.context && typeof fnError.context.json === 'function') {
+                            const parsed = await fnError.context.json();
+                            serverMsg = parsed?.error || '';
+                        }
+                    } catch {
+                        // Ignore JSON parse failure
+                    }
+                    throw new Error(serverMsg || fnError.message || 'Failed to post job.');
+                }
+                if (fnData?.error) throw new Error(fnData.error);
                 showToast('Job posted successfully!', 'success');
             }
             setIsJobModalOpen(false);
@@ -459,6 +475,24 @@ const Admin = () => {
                             </span>
                         )}
                     </button>
+                    <button
+                        className={activeTab === 'verifications' ? 'active' : ''}
+                        onClick={() => { setActiveTab('verifications'); setSelectedApplicant(null); }}
+                    >
+                        <FaShieldAlt /> Verifications
+                    </button>
+                    <button
+                        className={activeTab === 'bd_payouts' ? 'active' : ''}
+                        onClick={() => { setActiveTab('bd_payouts'); setSelectedApplicant(null); }}
+                    >
+                        <FaCoins /> BD Payouts
+                    </button>
+                    <button
+                        className={activeTab === 'settings' ? 'active' : ''}
+                        onClick={() => { setActiveTab('settings'); setSelectedApplicant(null); }}
+                    >
+                        <FaCog /> Settings
+                    </button>
                     <button onClick={signOut} className="logout-btn">Logout</button>
                 </div>
             </header>
@@ -731,6 +765,20 @@ const Admin = () => {
                                     )}
                                 </div>
                             </div>
+                        )}
+                        {/* Tab 3: Project Verifications */}
+                        {activeTab === 'verifications' && (
+                            <AdminBdAndVerifications mode="verifications" highlightProjectId={highlightProjectId} />
+                        )}
+
+                        {/* Tab 4: BD Payouts & Service Spend */}
+                        {activeTab === 'bd_payouts' && (
+                            <AdminBdAndVerifications mode="bd_payouts" />
+                        )}
+
+                        {/* Tab 5: Platform Settings */}
+                        {activeTab === 'settings' && (
+                            <AdminBdAndVerifications mode="settings" />
                         )}
                     </>
                 )}

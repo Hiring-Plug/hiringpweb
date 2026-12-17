@@ -1,0 +1,699 @@
+import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
+
+// Mirrored from src/config/bdConfig.js
+const BD_CONFIG = {
+  TOKEN_SYMBOL: 'HPLUG',
+  TOKEN_UPFRONT_AMOUNT: 50,
+  TOKEN_UPFRONT_HOLD_DAYS: 7,
+  VERIFICATION_FEE_PCT: 10,
+  TOKEN_AFTER_SPEND_AMOUNT: 150,
+  SPEND_THRESHOLD_CENTS: 30000, // $300.00
+  SERVICE_SPEND_PCT: 10,
+  SERVICE_SPEND_WINDOW_MONTHS: 3,
+};
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://www.hiringplug.xyz',
+  'https://hiringplug.xyz',
+];
+const LOCALHOST_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+function getAllowedOrigins(): string[] {
+  const extra = (Deno.env.get('ALLOWED_ORIGINS') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...DEFAULT_ALLOWED_ORIGINS, ...extra];
+}
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get('Origin');
+  const allowed =
+    origin && (LOCALHOST_ORIGIN_RE.test(origin) || getAllowedOrigins().includes(origin));
+  return {
+    'Access-Control-Allow-Origin': allowed ? origin! : DEFAULT_ALLOWED_ORIGINS[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+
+function jsonResponse(
+  body: Record<string, unknown>,
+  status: number,
+  corsHeaders: Record<string, string>,
+) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function isAdminEmail(email: string | undefined): boolean {
+  if (!email) return false;
+  const list = (Deno.env.get('ADMIN_EMAILS') || '')
+    .toLowerCase()
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.includes(email.toLowerCase());
+}
+
+async function findAuthUserByEmail(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  email: string,
+) {
+  let page = 1;
+  const perPage = 200;
+  const target = email.trim().toLowerCase();
+  while (true) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+    if (error) throw error;
+    const users = data?.users || [];
+    const match = users.find((u: { email?: string }) => u.email?.toLowerCase() === target);
+    if (match) return match;
+    if (users.length < perPage) return null;
+    page += 1;
+  }
+}
+
+function addDaysIso(baseIso: string, days: number): string {
+  const d = new Date(baseIso);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString();
+}
+
+function addMonthsDate(baseIso: string, months: number): Date {
+  const d = new Date(baseIso);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d;
+}
+
+function generateReferralCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let code = 'HP';
+  for (const b of bytes) {
+    code += chars[b % chars.length];
+  }
+  return code;
+}
+
+async function getLiveSettings(supabaseAdmin: ReturnType<typeof createClient>) {
+  const { data } = await supabaseAdmin
+    .from('platform_settings')
+    .select('*')
+    .eq('id', 'default')
+    .maybeSingle();
+
+  return {
+    base_fee_cents: data?.base_fee_cents ?? 1900,
+    skip_fee_cents: data?.skip_fee_cents ?? 750,
+    spend_threshold_cents: data?.spend_threshold_cents ?? BD_CONFIG.SPEND_THRESHOLD_CENTS,
+    token_upfront_hold_days: data?.token_upfront_hold_days ?? BD_CONFIG.TOKEN_UPFRONT_HOLD_DAYS,
+  };
+}
+
+async function sendProjectOutcomeEmail(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  projectId: string,
+  outcome: 'approved' | 'rejected',
+  reason = '',
+) {
+  try {
+    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(projectId);
+    const toEmail = userRes?.user?.email;
+    if (!toEmail || toEmail.endsWith('@wallet.local')) return;
+
+    const { data: proj } = await supabaseAdmin
+      .from('profiles')
+      .select('full_name, username')
+      .eq('id', projectId)
+      .maybeSingle();
+
+    const projectName = proj?.full_name || proj?.username || 'Your Project';
+    const appUrl = (Deno.env.get('APP_URL')?.trim() || 'https://www.hiringplug.xyz').replace(/\/+$/, '');
+    const subject =
+      outcome === 'approved'
+        ? `Project Verified: ${projectName}`
+        : `Verification Update: ${projectName}`;
+
+    const text =
+      outcome === 'approved'
+        ? `Congratulations! ${projectName} has been verified on Hiring Plug. Your gold checkmark and verified checks badge are now live, and unlimited job postings are unlocked.\n\nView your profile: ${appUrl}/app/profile`
+        : `Your verification submission for ${projectName} was not approved.${reason ? `\n\nReason: ${reason}` : ''}\n\nPlease review and contact support or update your details: ${appUrl}/app/verification`;
+
+    const html =
+      outcome === 'approved'
+        ? `<div style="font-family:sans-serif;color:#222;max-width:540px;margin:0 auto;">
+            <h2 style="color:#ED5000;">Project Verified!</h2>
+            <p><strong>${projectName}</strong> has been verified on Hiring Plug.</p>
+            <p>Your gold verification checkmark and verified checks badge are now live, and unlimited job postings are unlocked.</p>
+            <p><a href="${appUrl}/app/profile" style="background:#ED5000;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600;">View Company Profile</a></p>
+          </div>`
+        : `<div style="font-family:sans-serif;color:#222;max-width:540px;margin:0 auto;">
+            <h2 style="color:#ef4444;">Verification Not Approved</h2>
+            <p>Your verification submission for <strong>${projectName}</strong> was rejected.</p>
+            ${reason ? `<p><strong>Reason:</strong> ${reason}</p>` : ''}
+            <p><a href="${appUrl}/app/verification" style="background:#ED5000;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600;">View Verification</a></p>
+          </div>`;
+
+    const resendApiKey = Deno.env.get('RESEND_API_KEY');
+    if (!resendApiKey) {
+      console.log(`[MOCK PROJECT EMAIL] To=${toEmail}, Subject=${subject}, Outcome=${outcome}`);
+      return;
+    }
+
+    const fromAddress = Deno.env.get('RESEND_FROM_EMAIL') || 'Hiring Plug <notifications@hiringplug.xyz>';
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resendApiKey}`,
+      },
+      body: JSON.stringify({ from: fromAddress, to: toEmail, subject, html, text }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.error('[bd-commission] Project outcome email error:', res.status, errBody);
+    }
+  } catch (err) {
+    console.error('[bd-commission] Failed to send project outcome email:', err);
+  }
+}
+
+async function insertLedgerIdempotent(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  entry: Record<string, unknown>,
+) {
+  const { error } = await supabaseAdmin
+    .from('bd_commission_ledger')
+    .upsert(entry, {
+      onConflict: 'project_id,type,source_key',
+      ignoreDuplicates: true,
+    });
+  if (error) throw error;
+}
+
+serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
+  }
+
+  const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return jsonResponse({ error: 'Server configuration error' }, 500, corsHeaders);
+  }
+
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader?.startsWith('Bearer ')) {
+    return jsonResponse({ error: 'Authentication required.' }, 401, corsHeaders);
+  }
+
+  const token = authHeader.slice(7).trim();
+  const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(token);
+  if (authError || !user) {
+    return jsonResponse({ error: 'Invalid or expired session.' }, 401, corsHeaders);
+  }
+
+  try {
+    const body = await req.json();
+    const action = typeof body?.action === 'string' ? body.action : '';
+
+    // --- BD SELF-SERVICE ACTIONS ---
+    if (action === 'bd_get_dashboard' || action === 'bd_update_wallet') {
+      const { data: bdProfile, error: profErr } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role, username, bd_referral_code, bd_wallet_address')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (profErr) throw profErr;
+
+      const isBd = user.user_metadata?.role === 'bd' || bdProfile?.role === 'bd';
+      if (!isBd) {
+        return jsonResponse({ error: 'Only BD accounts can access BD tools.' }, 403, corsHeaders);
+      }
+
+      let referralCode = bdProfile?.bd_referral_code || '';
+      if (!referralCode) {
+        referralCode = generateReferralCode();
+        await supabaseAdmin
+          .from('profiles')
+          .update({ bd_referral_code: referralCode })
+          .eq('id', user.id);
+      }
+
+      if (action === 'bd_update_wallet') {
+        const wallet = typeof body?.walletAddress === 'string' ? body.walletAddress.trim() : '';
+        if (wallet && !/^0x[a-fA-F0-9]{40}$/.test(wallet)) {
+          return jsonResponse({ error: 'Enter a valid EVM/BSC wallet address (0x...).' }, 400, corsHeaders);
+        }
+        const { error: upErr } = await supabaseAdmin
+          .from('profiles')
+          .update({ bd_wallet_address: wallet || null })
+          .eq('id', user.id);
+        if (upErr) throw upErr;
+      }
+
+      const [{ data: updatedProfile }, { data: referredProjects }, { data: ledger }, liveSettings] = await Promise.all([
+        supabaseAdmin
+          .from('profiles')
+          .select('id, username, bd_referral_code, bd_wallet_address')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('profiles')
+          .select('id, username, full_name, referred_at, cumulative_service_spend_cents, first_confirmed_payment_at')
+          .eq('referred_by_bd_id', user.id)
+          .order('referred_at', { ascending: false }),
+        supabaseAdmin
+          .from('bd_commission_ledger')
+          .select('*, project:project_id(id, username, full_name)')
+          .eq('bd_id', user.id)
+          .order('created_at', { ascending: false }),
+        getLiveSettings(supabaseAdmin),
+      ]);
+
+      const projIds = (referredProjects || []).map((p: { id: string }) => p.id);
+      let verificationsByProject: Record<string, unknown> = {};
+      if (projIds.length > 0) {
+        const { data: verifRows } = await supabaseAdmin
+          .from('project_verifications')
+          .select('project_id, status, payment_amount_cents, total_fee_cents, paid_at')
+          .in('project_id', projIds);
+        for (const v of verifRows || []) {
+          verificationsByProject[v.project_id] = v;
+        }
+      }
+
+      const enrichedProjects = (referredProjects || []).map((p: Record<string, unknown>) => ({
+        ...p,
+        verification: verificationsByProject[String(p.id)] || null,
+      }));
+
+      return jsonResponse(
+        {
+          profile: updatedProfile,
+          referred_projects: enrichedProjects,
+          ledger: ledger || [],
+          config: { ...BD_CONFIG, ...liveSettings },
+        },
+        200,
+        corsHeaders,
+      );
+    }
+
+    // --- ADMIN ACTIONS ---
+    if (!isAdminEmail(user.email)) {
+      return jsonResponse({ error: 'Admin access required.' }, 403, corsHeaders);
+    }
+
+    if (action === 'admin_list_verifications') {
+      const { data: verifications, error: vErr } = await supabaseAdmin
+        .from('project_verifications')
+        .select('*, project:project_id(id, username, full_name, referred_by_bd_id, cumulative_service_spend_cents)')
+        .order('updated_at', { ascending: false });
+      if (vErr) throw vErr;
+
+      const bdIds = Array.from(
+        new Set((verifications || []).map((v: Record<string, unknown>) => (v.project as Record<string, unknown> | null)?.referred_by_bd_id).filter(Boolean)),
+      ) as string[];
+
+      let bdMap: Record<string, unknown> = {};
+      if (bdIds.length > 0) {
+        const { data: bds } = await supabaseAdmin
+          .from('profiles')
+          .select('id, username, bd_referral_code')
+          .in('id', bdIds);
+        for (const b of bds || []) {
+          bdMap[b.id] = b;
+        }
+      }
+
+      const enriched = (verifications || []).map((v: Record<string, unknown>) => {
+        const proj = v.project as Record<string, unknown> | null;
+        const bdId = proj?.referred_by_bd_id ? String(proj.referred_by_bd_id) : '';
+        return {
+          ...v,
+          referring_bd: bdId ? bdMap[bdId] || null : null,
+        };
+      });
+
+      return jsonResponse({ verifications: enriched }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_waive_verification_payment') {
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!email || !email.includes('@')) {
+        return jsonResponse({ error: 'Please enter a valid project email address.' }, 400, corsHeaders);
+      }
+
+      const targetUser = await findAuthUserByEmail(supabaseAdmin, email);
+      if (!targetUser) {
+        return jsonResponse({ error: `No account found for ${email}.` }, 404, corsHeaders);
+      }
+
+      const { data: targetProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role, username, full_name')
+        .eq('id', targetUser.id)
+        .maybeSingle();
+
+      const isProject = targetUser.user_metadata?.role === 'project' || targetProfile?.role === 'project';
+      if (!isProject) {
+        return jsonResponse({ error: `${email} is not a project account.` }, 400, corsHeaders);
+      }
+
+      const { data: existingVerif } = await supabaseAdmin
+        .from('project_verifications')
+        .select('*')
+        .eq('project_id', targetUser.id)
+        .maybeSingle();
+
+      const nowIso = new Date().toISOString();
+      const nextStatus = existingVerif?.status === 'awaiting_payment'
+        ? 'pending_review'
+        : (existingVerif?.status || 'draft');
+
+      const { data: saved, error: upErr } = await supabaseAdmin
+        .from('project_verifications')
+        .upsert({
+          project_id: targetUser.id,
+          status: nextStatus,
+          payment_waived: true,
+          waived_by_email: user.email || null,
+          waived_at: nowIso,
+          base_fee_cents: 0,
+          skip_fee_cents: 0,
+          total_fee_cents: 0,
+        }, { onConflict: 'project_id' })
+        .select('*')
+        .single();
+
+      if (upErr) throw upErr;
+      return jsonResponse({ verification: saved, project_email: email }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_approve_verification') {
+      const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
+      if (!projectId) {
+        return jsonResponse({ error: 'projectId is required.' }, 400, corsHeaders);
+      }
+
+      const { data: verif, error: vErr } = await supabaseAdmin
+        .from('project_verifications')
+        .select('*')
+        .eq('project_id', projectId)
+        .maybeSingle();
+
+      if (vErr) throw vErr;
+      if (!verif) {
+        return jsonResponse({ error: 'Verification not found.' }, 404, corsHeaders);
+      }
+
+      if (!['paid', 'pending_review', 'verified'].includes(verif.status) && !verif.payment_waived) {
+        return jsonResponse(
+          { error: 'Verification payment must be confirmed before approval.' },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      if (verif.status !== 'verified') {
+        const { error: upErr } = await supabaseAdmin
+          .from('project_verifications')
+          .update({ status: 'verified', reviewed_at: nowIso })
+          .eq('project_id', projectId);
+        if (upErr) throw upErr;
+      }
+
+      // Check if project has a referring BD
+      const [{ data: projectProfile }, liveSettings] = await Promise.all([
+        supabaseAdmin
+          .from('profiles')
+          .select('id, referred_by_bd_id, first_confirmed_payment_at')
+          .eq('id', projectId)
+          .maybeSingle(),
+        getLiveSettings(supabaseAdmin),
+      ]);
+
+      if (projectProfile?.referred_by_bd_id) {
+        const paidAt = verif.paid_at || nowIso;
+        if (!projectProfile.first_confirmed_payment_at) {
+          await supabaseAdmin
+            .from('profiles')
+            .update({ first_confirmed_payment_at: paidAt })
+            .eq('id', projectId)
+            .is('first_confirmed_payment_at', null);
+        }
+
+        const feeCents = Number(verif.payment_amount_cents ?? verif.total_fee_cents) || 0;
+        const usdCommission = Number(((feeCents * BD_CONFIG.VERIFICATION_FEE_PCT) / 100 / 100).toFixed(4));
+
+        // Idempotent ledger entries
+        await insertLedgerIdempotent(supabaseAdmin, {
+          bd_id: projectProfile.referred_by_bd_id,
+          project_id: projectId,
+          type: 'token_upfront',
+          amount: BD_CONFIG.TOKEN_UPFRONT_AMOUNT,
+          currency: BD_CONFIG.TOKEN_SYMBOL,
+          status: 'pending',
+          hold_until: addDaysIso(nowIso, liveSettings.token_upfront_hold_days),
+          source_key: 'verification',
+        });
+
+        if (usdCommission > 0) {
+          await insertLedgerIdempotent(supabaseAdmin, {
+            bd_id: projectProfile.referred_by_bd_id,
+            project_id: projectId,
+            type: 'verification_fee_pct',
+            amount: usdCommission,
+            currency: 'USD',
+            status: 'approved',
+            source_key: 'verification',
+          });
+        }
+      }
+
+      await sendProjectOutcomeEmail(supabaseAdmin, projectId, 'approved');
+      return jsonResponse({ success: true }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_reject_verification') {
+      const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
+      const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+      if (!projectId) {
+        return jsonResponse({ error: 'projectId is required.' }, 400, corsHeaders);
+      }
+
+      const { error: upErr } = await supabaseAdmin
+        .from('project_verifications')
+        .update({
+          status: 'rejected',
+          reviewed_at: new Date().toISOString(),
+          rejection_reason: reason || null,
+        })
+        .eq('project_id', projectId);
+
+      if (upErr) throw upErr;
+      await sendProjectOutcomeEmail(supabaseAdmin, projectId, 'rejected', reason);
+      return jsonResponse({ success: true }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_record_service_payment') {
+      const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
+      const amountCents = Math.round(Number(body?.amountCents) || 0);
+      const description = typeof body?.description === 'string' ? body.description.trim() : 'Platform service';
+      const txHash = typeof body?.txHash === 'string' ? body.txHash.trim() : null;
+
+      if (!projectId || amountCents <= 0) {
+        return jsonResponse({ error: 'Valid projectId and positive amountCents are required.' }, 400, corsHeaders);
+      }
+
+      const nowIso = new Date().toISOString();
+
+      // 1. Record confirmed service payment (never count unconfirmed)
+      const { data: payment, error: payErr } = await supabaseAdmin
+        .from('project_service_payments')
+        .insert([{
+          project_id: projectId,
+          amount_cents: amountCents,
+          currency: 'USD',
+          status: 'confirmed',
+          description,
+          tx_hash: txHash,
+          confirmed_at: nowIso,
+        }])
+        .select('*')
+        .single();
+
+      if (payErr) throw payErr;
+
+      // 2. Update cumulative service spend & first_confirmed_payment_at
+      const { data: proj } = await supabaseAdmin
+        .from('profiles')
+        .select('id, referred_by_bd_id, cumulative_service_spend_cents, first_confirmed_payment_at')
+        .eq('id', projectId)
+        .maybeSingle();
+
+      const newCumulative = (Number(proj?.cumulative_service_spend_cents) || 0) + amountCents;
+      const firstPaymentAt = proj?.first_confirmed_payment_at || nowIso;
+
+      await supabaseAdmin
+        .from('profiles')
+        .update({
+          cumulative_service_spend_cents: newCumulative,
+          first_confirmed_payment_at: firstPaymentAt,
+        })
+        .eq('id', projectId);
+
+      const liveSettings = await getLiveSettings(supabaseAdmin);
+
+      // 3. Create idempotent BD commissions if project has a referrer
+      if (proj?.referred_by_bd_id) {
+        const windowEnd = addMonthsDate(firstPaymentAt, BD_CONFIG.SERVICE_SPEND_WINDOW_MONTHS);
+        if (new Date(nowIso) <= windowEnd) {
+          const usdAmount = Number(((amountCents * BD_CONFIG.SERVICE_SPEND_PCT) / 100 / 100).toFixed(4));
+          await insertLedgerIdempotent(supabaseAdmin, {
+            bd_id: proj.referred_by_bd_id,
+            project_id: projectId,
+            type: 'service_spend_pct',
+            amount: usdAmount,
+            currency: 'USD',
+            status: 'approved',
+            source_key: `payment:${payment.id}`,
+          });
+        }
+
+        if (newCumulative >= liveSettings.spend_threshold_cents) {
+          await insertLedgerIdempotent(supabaseAdmin, {
+            bd_id: proj.referred_by_bd_id,
+            project_id: projectId,
+            type: 'token_after_spend',
+            amount: BD_CONFIG.TOKEN_AFTER_SPEND_AMOUNT,
+            currency: BD_CONFIG.TOKEN_SYMBOL,
+            status: 'approved',
+            source_key: 'spend_threshold',
+          });
+        }
+      }
+
+      return jsonResponse({ payment, cumulative_service_spend_cents: newCumulative }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_list_ledger') {
+      const [{ data: ledger, error: lErr }, { data: projects }, { data: bds }, liveSettings] = await Promise.all([
+        supabaseAdmin
+          .from('bd_commission_ledger')
+          .select('*, bd:bd_id(id, username, bd_referral_code, bd_wallet_address), project:project_id(id, username, full_name)')
+          .order('created_at', { ascending: false }),
+        supabaseAdmin
+          .from('profiles')
+          .select('id, username, full_name, referred_by_bd_id, cumulative_service_spend_cents')
+          .eq('role', 'project')
+          .order('created_at', { ascending: false }),
+        supabaseAdmin
+          .from('profiles')
+          .select('id, username, bd_referral_code')
+          .eq('role', 'bd')
+          .order('username', { ascending: true }),
+        getLiveSettings(supabaseAdmin),
+      ]);
+      if (lErr) throw lErr;
+      return jsonResponse(
+        {
+          ledger: ledger || [],
+          projects: projects || [],
+          bds: bds || [],
+          settings: liveSettings,
+          config: BD_CONFIG,
+        },
+        200,
+        corsHeaders,
+      );
+    }
+
+    if (action === 'admin_approve_commission') {
+      const ledgerId = typeof body?.ledgerId === 'string' ? body.ledgerId.trim() : '';
+      if (!ledgerId) {
+        return jsonResponse({ error: 'ledgerId is required.' }, 400, corsHeaders);
+      }
+      const { data: updated, error: upErr } = await supabaseAdmin
+        .from('bd_commission_ledger')
+        .update({ status: 'approved' })
+        .eq('id', ledgerId)
+        .eq('status', 'pending')
+        .select('*')
+        .single();
+      if (upErr) throw upErr;
+      return jsonResponse({ entry: updated }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_get_settings') {
+      const settings = await getLiveSettings(supabaseAdmin);
+      return jsonResponse({ settings }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_update_settings') {
+      const baseFeeCents = Math.max(0, Math.round(Number(body?.base_fee_cents) || 0));
+      const skipFeeCents = Math.max(0, Math.round(Number(body?.skip_fee_cents) || 0));
+      const spendThresholdCents = Math.max(0, Math.round(Number(body?.spend_threshold_cents) || 0));
+      const holdDays = Math.max(0, Math.round(Number(body?.token_upfront_hold_days) || 0));
+
+      const { data: saved, error: upErr } = await supabaseAdmin
+        .from('platform_settings')
+        .upsert({
+          id: 'default',
+          base_fee_cents: baseFeeCents,
+          skip_fee_cents: skipFeeCents,
+          spend_threshold_cents: spendThresholdCents,
+          token_upfront_hold_days: holdDays,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'id' })
+        .select('*')
+        .single();
+      if (upErr) throw upErr;
+      return jsonResponse({ settings: saved }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_mark_paid') {
+      const ledgerId = typeof body?.ledgerId === 'string' ? body.ledgerId.trim() : '';
+      const paidNote = typeof body?.paidNote === 'string' ? body.paidNote.trim() : '';
+      if (!ledgerId) {
+        return jsonResponse({ error: 'ledgerId is required.' }, 400, corsHeaders);
+      }
+
+      const { data: updated, error: upErr } = await supabaseAdmin
+        .from('bd_commission_ledger')
+        .update({
+          status: 'paid',
+          paid_at: new Date().toISOString(),
+          paid_note: paidNote || null,
+        })
+        .eq('id', ledgerId)
+        .select('*')
+        .single();
+
+      if (upErr) throw upErr;
+      return jsonResponse({ entry: updated }, 200, corsHeaders);
+    }
+
+    return jsonResponse({ error: 'Unsupported action.' }, 400, corsHeaders);
+  } catch (err) {
+    console.error('bd-commission error:', err);
+    return jsonResponse({ error: 'Internal server error.' }, 500, corsHeaders);
+  }
+});

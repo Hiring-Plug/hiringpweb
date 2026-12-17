@@ -15,6 +15,7 @@ import { parseMarkdown } from '../../utils/markdown';
 import { trackJobReferralClick, openExternalJobUrl } from '../../utils/jobTracking';
 import { savePendingApply } from '../../utils/pendingApply';
 import { sortJobsHotFirst } from '../../utils/jobSorting';
+import { getJobLimitState } from '../../config/verificationConfig';
 import {
     FaBriefcase,
     FaMoneyBillWave,
@@ -35,6 +36,7 @@ import {
     FaChevronRight,
     FaFire,
     FaCheckCircle,
+    FaShieldAlt,
 } from 'react-icons/fa';
 
 const JOB_TITLE_SUGGESTIONS = [
@@ -112,6 +114,33 @@ const Jobs = () => {
     // Detail drawer state
     const [selectedJob, setSelectedJob] = useState(null);
     const [appliedJobIds, setAppliedJobIds] = useState([]);
+    const [totalJobsPosted, setTotalJobsPosted] = useState(0);
+    const [verification, setVerification] = useState(null);
+
+    useEffect(() => {
+        if (!user?.id || !supabase || !isProject) return;
+        let cancelled = false;
+        const fetchProjectLimitInfo = async () => {
+            try {
+                const [{ data: prof }, { count: jobCount }, { data: verif }] = await Promise.all([
+                    supabase.from('profiles').select('total_jobs_posted').eq('id', user.id).maybeSingle(),
+                    supabase.from('jobs').select('*', { count: 'exact', head: true }).eq('project_id', user.id),
+                    supabase.from('project_verifications').select('status').eq('project_id', user.id).maybeSingle(),
+                ]);
+                if (cancelled) return;
+                setTotalJobsPosted(Math.max(Number(prof?.total_jobs_posted) || 0, jobCount || 0));
+                setVerification(verif || null);
+            } catch {
+                // Non-blocking
+            }
+        };
+        fetchProjectLimitInfo();
+        return () => {
+            cancelled = true;
+        };
+    }, [user?.id, isProject]);
+
+    const jobLimit = getJobLimitState(totalJobsPosted, verification);
 
     useEffect(() => {
         if (!user?.id || !supabase) {
@@ -174,8 +203,9 @@ const Jobs = () => {
         () =>
             projects
                 .filter((p) => !String(p.id).startsWith('mock-'))
+                .filter((p) => (!isProject ? true : p.project_id === user?.id))
                 .sort(sortJobsHotFirst),
-        [projects],
+        [projects, isProject, user?.id],
     );
 
     const availableSkills = useMemo(() => {
@@ -321,14 +351,34 @@ const Jobs = () => {
                     : newJob.tags,
             };
 
-            let result;
             if (editingJob) {
-                result = await supabase.from('jobs').update(jobData).eq('id', editingJob.id);
+                const result = await supabase.from('jobs').update(jobData).eq('id', editingJob.id);
+                if (result.error) throw result.error;
             } else {
-                result = await supabase.from('jobs').insert([jobData]);
+                const { data: fnData, error: fnError } = await supabase.functions.invoke('create-job', {
+                    body: jobData,
+                });
+                if (fnError) {
+                    let serverMsg = '';
+                    try {
+                        if (fnError.context && typeof fnError.context.json === 'function') {
+                            const parsed = await fnError.context.json();
+                            serverMsg = parsed?.error || '';
+                        }
+                    } catch {
+                        // Ignore JSON parse failure
+                    }
+                    throw new Error(serverMsg || fnError.message || 'Could not create job.');
+                }
+                if (fnData?.error) {
+                    throw new Error(fnData.error);
+                }
+                if (typeof fnData?.used === 'number') {
+                    setTotalJobsPosted(fnData.used);
+                } else {
+                    setTotalJobsPosted((prev) => prev + 1);
+                }
             }
-
-            if (result.error) throw result.error;
 
             setIsPosting(false);
             setEditingJob(null);
@@ -495,26 +545,63 @@ const Jobs = () => {
                     <div className="hp-jobs-title-row">
                         <h1>{isProject ? 'Job Management Console' : 'Explore Opportunities'}</h1>
                         <Badge variant="orange">{filteredJobs.length} roles</Badge>
+                        {isProject && !jobLimit.isVerified && (
+                            <Badge variant={jobLimit.isLimitReached ? 'warning' : 'default'}>
+                                {jobLimit.used} of {jobLimit.limit} free job posts used
+                            </Badge>
+                        )}
                     </div>
                     <p>{isProject ? 'Create, edit, and track your open project roles.' : 'Discover vetted Web3 roles and apply in seconds.'}</p>
                 </div>
 
                 <div className="hp-jobs-header-actions">
-                    <Tabs
-                        activeTab={activeTab}
-                        onChange={setActiveTab}
-                        tabs={[
-                            { id: 'all', label: 'All Roles', count: liveJobs.length },
-                            { id: 'saved', label: 'Saved', count: savedJobIds.length },
-                        ]}
-                    />
+                    {!isProject && (
+                        <Tabs
+                            activeTab={activeTab}
+                            onChange={setActiveTab}
+                            tabs={[
+                                { id: 'all', label: 'All Roles', count: liveJobs.length },
+                                { id: 'saved', label: 'Saved', count: savedJobIds.length },
+                            ]}
+                        />
+                    )}
                     {isProject && (
-                        <Button variant="primary" onClick={() => setIsPosting(true)}>
+                        <Button
+                            variant="primary"
+                            disabled={jobLimit.isLimitReached}
+                            onClick={() => setIsPosting(true)}
+                        >
                             <FaPlus /> Post Role
                         </Button>
                     )}
                 </div>
             </header>
+
+            {isProject && jobLimit.isLimitReached && (
+                <div
+                    style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 'var(--space-4)',
+                        flexWrap: 'wrap',
+                        padding: 'var(--space-4)',
+                        borderRadius: 'var(--radius)',
+                        border: '1px solid var(--color-primary-border)',
+                        background: 'var(--color-primary-soft)',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                        <FaShieldAlt style={{ color: 'var(--color-primary)', flexShrink: 0 }} size={18} />
+                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>
+                            You've used your {jobLimit.limit} free job posts. Verify your project to post more.
+                        </span>
+                    </div>
+                    <Button variant="primary" size="sm" onClick={() => navigate('/app/verification')}>
+                        Get verified
+                    </Button>
+                </div>
+            )}
 
             {/* Search + Mobile Filter Trigger */}
             <div className="hp-search-toolbar">
@@ -601,12 +688,18 @@ const Jobs = () => {
                             ? 'Bookmark roles you like to review and apply later.'
                             : 'Try adjusting your search query or clearing active filters.'
                     }
-                    actionLabel={activeFilterCount > 0 || searchQuery || activeTab === 'saved' ? 'Reset Filters' : isProject ? 'Post First Role' : undefined}
+                    actionLabel={
+                        activeFilterCount > 0 || searchQuery || activeTab === 'saved'
+                            ? 'Reset Filters'
+                            : isProject
+                                ? (jobLimit.isLimitReached ? 'Get verified' : 'Post First Role')
+                                : undefined
+                    }
                     onAction={
                         activeFilterCount > 0 || searchQuery || activeTab === 'saved'
                             ? clearAllFilters
                             : isProject
-                                ? () => setIsPosting(true)
+                                ? (jobLimit.isLimitReached ? () => navigate('/app/verification') : () => setIsPosting(true))
                                 : undefined
                     }
                 />

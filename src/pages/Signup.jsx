@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { getPendingApply } from '../utils/pendingApply';
+import { getStoredReferralCode } from '../utils/referral';
 import { isBusinessEmail, validateProjectEmail } from '../utils/businessEmail';
 import Button from '../components/Button';
 import { FaGoogle, FaGithub, FaWallet, FaArrowRight, FaArrowLeft, FaQuoteLeft, FaStar } from 'react-icons/fa';
@@ -16,19 +17,23 @@ const Signup = () => {
     const { showToast } = useToast();
     const navigate = useNavigate();
     const location = useLocation();
-    const nextParam = new URLSearchParams(location.search).get('next');
+    const searchParams = new URLSearchParams(location.search);
+    const nextParam = searchParams.get('next');
+    const roleParam = searchParams.get('role');
+    const initialRole = roleParam === 'bd' || roleParam === 'project' ? roleParam : 'talent';
     const isApplyGate = Boolean(getPendingApply() || (nextParam && nextParam.includes('apply=1')));
 
     // Auth Method State
-    const [authMethod, setAuthMethod] = useState(null); // 'email' | 'wallet' | null
+    const [authMethod, setAuthMethod] = useState(roleParam === 'bd' ? 'email' : null); // 'email' | 'wallet' | null
 
     // Form State
     const [formData, setFormData] = useState({
         username: '',
         email: '',
         password: '',
-        role: 'talent', // Default role
-        primarySkill: ''
+        role: initialRole, // Default role: 'talent' | 'project' | 'bd'
+        primarySkill: roleParam === 'bd' ? 'bd' : '',
+        bdWalletAddress: '',
     });
 
     // 6-digit OTP Verification State
@@ -61,6 +66,9 @@ const Signup = () => {
         ...(formData.role === 'project' ? [
             { value: 'founder', label: 'Founder / CEO' },
             { value: 'hr', label: 'HR / Recruiter' }
+        ] : []),
+        ...(formData.role === 'bd' ? [
+            { value: 'bd', label: 'Business Development' }
         ] : []),
         { value: 'other', label: 'Other' }
     ];
@@ -102,7 +110,12 @@ const Signup = () => {
     const prevTestimonial = () => setCurrentTestimonial((prev) => (prev - 1 + testimonials.length) % testimonials.length);
 
     const handleChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const { name, value } = e.target;
+        if (name === 'role' && value === 'bd') {
+            setFormData((prev) => ({ ...prev, role: value, primarySkill: 'bd' }));
+            return;
+        }
+        setFormData((prev) => ({ ...prev, [name]: value }));
     };
 
     useEffect(() => {
@@ -173,10 +186,18 @@ const Signup = () => {
                 }
             }
 
+            if (formData.role === 'bd' && formData.bdWalletAddress.trim() && !/^0x[a-fA-F0-9]{40}$/.test(formData.bdWalletAddress.trim())) {
+                setError('Please enter a valid BSC/EVM wallet address (0x...) or leave it blank for now.');
+                setLoading(false);
+                return;
+            }
+
             await requestSignupOtp(normalizedEmail, formData.password, {
                 username: cleanUsername,
                 role: formData.role,
-                primary_skill: formData.primarySkill
+                primary_skill: formData.primarySkill,
+                referral_code: formData.role === 'project' ? getStoredReferralCode() : '',
+                bd_wallet_address: formData.role === 'bd' ? formData.bdWalletAddress.trim() : '',
             });
 
             setPendingEmail(normalizedEmail);
@@ -582,9 +603,34 @@ const Signup = () => {
                                                 />
                                                 Project
                                             </label>
+                                            <label className={`role-option ${formData.role === 'bd' ? 'active' : ''}`}>
+                                                <input
+                                                    type="radio"
+                                                    name="role"
+                                                    value="bd"
+                                                    checked={formData.role === 'bd'}
+                                                    onChange={handleChange}
+                                                />
+                                                BD
+                                            </label>
                                         </div>
                                     </div>
                                 </div>
+
+                                {formData.role === 'bd' && (
+                                    <div className="form-row">
+                                        <div className="input-group">
+                                            <label>BD Payout Wallet Address (BSC / EVM, optional)</label>
+                                            <input
+                                                name="bdWalletAddress"
+                                                type="text"
+                                                value={formData.bdWalletAddress}
+                                                onChange={handleChange}
+                                                placeholder="0x..."
+                                            />
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="form-row">
                                     <div className="input-group">

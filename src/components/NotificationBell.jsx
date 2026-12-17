@@ -239,14 +239,38 @@ const NotificationBell = () => {
                 .notifications-dropdown {
                     position: absolute;
                     top: 50px;
-                    right: -10px; /* Adjust alignment */
-                    width: 320px;
+                    right: 0;
+                    width: min(360px, calc(100vw - 24px));
+                    max-height: min(440px, calc(100vh - 90px));
+                    display: flex;
+                    flex-direction: column;
                     background: #111;
                     border: 1px solid #333;
                     border-radius: 12px;
-                    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+                    box-shadow: 0 10px 40px rgba(0,0,0,0.65);
                     z-index: 1000;
                     overflow: hidden;
+                }
+
+                .notifications-list {
+                    flex: 1;
+                    max-height: 360px;
+                    overflow-y: auto;
+                }
+
+                @media (max-width: 640px) {
+                    .notifications-dropdown {
+                        position: fixed;
+                        top: 68px;
+                        left: 12px;
+                        right: 12px;
+                        width: auto;
+                        max-width: calc(100vw - 24px);
+                        max-height: calc(100vh - 96px);
+                    }
+                    .notifications-list {
+                        max-height: calc(100vh - 160px);
+                    }
                 }
 
                 .dropdown-header {
@@ -264,11 +288,6 @@ const NotificationBell = () => {
                     color: var(--primary-orange);
                     font-size: 0.75rem;
                     cursor: pointer;
-                }
-
-                .notifications-list {
-                    max-height: 350px;
-                    overflow-y: auto;
                 }
 
                 .notification-item {

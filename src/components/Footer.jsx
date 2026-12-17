@@ -89,6 +89,7 @@ const Footer = () => {
                     <div className="footer-col">
                         <h4>Connect</h4>
                         <ul>
+                            <li><Link to="/signup?role=bd">Become a BD</Link></li>
                             <li><a href="/">Partner programme</a></li>
                             <li><a href="mailto:support@hiringplug.xyz">Become a contributor</a></li>
                             <li><a href="/">Refer a friend</a></li>

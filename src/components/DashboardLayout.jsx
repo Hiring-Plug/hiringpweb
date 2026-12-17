@@ -19,6 +19,7 @@ import {
     FaChevronLeft,
     FaChevronRight,
     FaChevronDown,
+    FaShieldAlt,
 } from 'react-icons/fa';
 import NotificationBell from './NotificationBell';
 import Badge from './Badge';
@@ -33,9 +34,21 @@ const DashboardLayout = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [isAvatarMenuOpen, setIsAvatarMenuOpen] = useState(false);
     const [profileData, setProfileData] = useState(null);
+    const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
     const avatarMenuRef = useRef(null);
-    const role = user?.user_metadata?.role === 'project' ? 'project' : 'talent';
+    const role = user?.user_metadata?.role === 'project'
+        ? 'project'
+        : user?.user_metadata?.role === 'bd'
+            ? 'bd'
+            : 'talent';
+
+    const adminEmails = (import.meta.env.VITE_ADMIN_EMAILS || '')
+        .toLowerCase()
+        .split(',')
+        .map((e) => e.trim())
+        .filter(Boolean);
+    const isAdmin = Boolean(user?.email && adminEmails.includes(user.email.toLowerCase()));
 
     // Fetch profile for sidebar completion card & avatar
     useEffect(() => {
@@ -49,15 +62,61 @@ const DashboardLayout = () => {
                     .eq('id', user.id)
                     .maybeSingle();
                 if (!cancelled) setProfileData(data || null);
+
+                if (isAdmin) {
+                    const { count } = await supabase
+                        .from('project_verifications')
+                        .select('*', { count: 'exact', head: true })
+                        .eq('status', 'pending_review');
+                    if (!cancelled) setPendingReviewCount(count || 0);
+                }
             } catch {
                 // Non-blocking
             }
         };
         fetchProfile();
+        const handleProfileUpdated = () => {
+            fetchProfile();
+        };
+        window.addEventListener('hp-profile-updated', handleProfileUpdated);
         return () => {
             cancelled = true;
+            window.removeEventListener('hp-profile-updated', handleProfileUpdated);
         };
-    }, [user?.id, location.pathname]);
+    }, [user?.id, location.pathname, isAdmin]);
+
+    // Online presence & last_seen_at heartbeat for offline message email notifications
+    useEffect(() => {
+        if (!user?.id || !supabase) return;
+
+        const updateHeartbeat = () => {
+            if (document.visibilityState !== 'visible') return;
+            supabase
+                .from('profiles')
+                .update({ last_seen_at: new Date().toISOString() })
+                .eq('id', user.id)
+                .then(() => {});
+        };
+
+        updateHeartbeat();
+        const interval = setInterval(updateHeartbeat, 60000);
+        window.addEventListener('focus', updateHeartbeat);
+
+        const presenceChannel = supabase.channel('hp-online-users', {
+            config: { presence: { key: user.id } },
+        });
+        presenceChannel.subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+                presenceChannel.track({ user_id: user.id, online_at: new Date().toISOString() });
+            }
+        });
+
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('focus', updateHeartbeat);
+            supabase.removeChannel(presenceChannel);
+        };
+    }, [user?.id]);
 
     // Close avatar dropdown on outside click
     useEffect(() => {
@@ -86,12 +145,17 @@ const DashboardLayout = () => {
         navigate(q ? `/app/jobs?q=${encodeURIComponent(q)}` : '/app/jobs');
     };
 
-    const navItems = role === 'project' ? [
+    const baseNavItems = role === 'bd' ? [
+        { path: '/app/dashboard', icon: <FaHome />, label: 'BD Dashboard', mobileLabel: 'BD' },
+        { path: '/app/profile', icon: <FaUser />, label: 'BD Profile', mobileLabel: 'Profile' },
+        { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
+    ] : role === 'project' ? [
         { path: '/app/dashboard', icon: <FaHome />, label: 'Overview', mobileLabel: 'Home' },
         { path: '/app/jobs', icon: <FaPlusCircle />, label: 'Manage Jobs', mobileLabel: 'Jobs' },
         { path: '/app/applications', icon: <FaUser />, label: 'Applicants', mobileLabel: 'Apps' },
         { path: '/app/messages', icon: <FaComments />, label: 'Messages', mobileLabel: 'Chat' },
         { path: '/app/profile', icon: <FaBriefcase />, label: 'Company Profile', mobileLabel: 'Profile' },
+        { path: '/app/verification', icon: <FaShieldAlt />, label: 'Verification', mobileLabel: 'Verify' },
         { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
     ] : [
         { path: '/app/dashboard', icon: <FaHome />, label: 'Overview', mobileLabel: 'Home' },
@@ -101,6 +165,10 @@ const DashboardLayout = () => {
         { path: '/app/profile', icon: <FaUser />, label: 'My Profile', mobileLabel: 'Profile' },
         { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
     ];
+
+    const navItems = isAdmin
+        ? [...baseNavItems, { path: '/admin?tab=verifications', icon: <FaShieldAlt />, label: 'Admin', mobileLabel: 'Admin', badgeCount: pendingReviewCount }]
+        : baseNavItems;
 
     const mobileBottomItems = navItems.slice(0, 5);
 
@@ -115,7 +183,7 @@ const DashboardLayout = () => {
     const isOnboardingComplete =
         user?.user_metadata?.onboarding_completed === true ||
         profileData?.custom_metrics?.onboarding?.completed === true;
-    const showCompletionCard = completionPct < 100;
+    const showCompletionCard = role !== 'bd' && completionPct < 100;
 
     return (
         <div className="hp-shell">
@@ -153,6 +221,9 @@ const DashboardLayout = () => {
                         >
                             <span className="hp-nav-icon">{item.icon}</span>
                             {!isCollapsed && <span className="hp-nav-label">{item.label}</span>}
+                            {!isCollapsed && item.badgeCount > 0 && (
+                                <Badge variant="orange" style={{ marginLeft: 'auto' }}>{item.badgeCount}</Badge>
+                            )}
                         </NavLink>
                     ))}
                 </nav>
@@ -164,7 +235,7 @@ const DashboardLayout = () => {
                             <button
                                 type="button"
                                 className="hp-completion-mini"
-                                onClick={() => navigate(isOnboardingComplete ? '/app/settings' : '/onboarding')}
+                                onClick={() => navigate(isOnboardingComplete ? '/app/profile?complete=1' : '/onboarding')}
                                 title={`Profile ${completionPct}% complete`}
                             >
                                 {completionPct}%
@@ -174,13 +245,13 @@ const DashboardLayout = () => {
                                 className="hp-completion-card"
                                 onClick={() => {
                                     setIsMobileOpen(false);
-                                    navigate(isOnboardingComplete ? '/app/settings' : '/onboarding');
+                                    navigate(isOnboardingComplete ? '/app/profile?complete=1' : '/onboarding');
                                 }}
                                 role="button"
                                 tabIndex={0}
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
-                                        navigate(isOnboardingComplete ? '/app/settings' : '/onboarding');
+                                        navigate(isOnboardingComplete ? '/app/profile?complete=1' : '/onboarding');
                                     }
                                 }}
                             >
@@ -192,7 +263,7 @@ const DashboardLayout = () => {
                                     <div className="hp-completion-fill" style={{ width: `${completionPct}%` }} />
                                 </div>
                                 <span className="hp-completion-cta">
-                                    {isOnboardingComplete ? 'Finish in Settings →' : 'Resume Onboarding →'}
+                                    {isOnboardingComplete ? 'Complete Profile →' : 'Resume Onboarding →'}
                                 </span>
                             </div>
                         )}

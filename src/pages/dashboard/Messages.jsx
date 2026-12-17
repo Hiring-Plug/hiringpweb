@@ -42,10 +42,26 @@ const Messages = () => {
     const messagesEndRef = useRef(null);
     const messagesAreaRef = useRef(null);
     const activeChatRef = useRef(null);
+    const onlineUserIdsRef = useRef(new Set());
 
     useEffect(() => {
         activeChatRef.current = activeChat;
     }, [activeChat]);
+
+    useEffect(() => {
+        if (!user?.id || !supabase) return;
+        const channel = supabase.channel('hp-online-users');
+        channel
+            .on('presence', { event: 'sync' }, () => {
+                const state = channel.presenceState();
+                onlineUserIdsRef.current = new Set(Object.keys(state || {}));
+            })
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [user?.id]);
 
     const scrollToBottom = useCallback((force = false, smooth = true) => {
         if (!messagesAreaRef.current) return;
@@ -122,13 +138,17 @@ const Messages = () => {
     }, [user?.id]);
 
     const fetchMessages = useCallback(async (convId) => {
-        if (!supabase) return;
-        const { data } = await supabase
+        if (!supabase || !convId) return;
+        const { data, error } = await supabase
             .from('messages')
             .select('*')
             .eq('conversation_id', convId)
             .order('created_at', { ascending: true });
 
+        if (error) {
+            console.error('Error fetching messages:', error);
+            return;
+        }
         setMessages(data || []);
         await markAsRead(convId);
         setTimeout(() => scrollToBottom(true, false), 50);
@@ -226,9 +246,10 @@ const Messages = () => {
 
     const handleSendMessage = async (e) => {
         e.preventDefault();
-        if (!newMessage.trim() || !activeChat) return;
+        if (!supabase || !user?.id || !activeChat) return;
 
-        const text = newMessage;
+        const text = newMessage.trim();
+        if (!text) return;
         setNewMessage('');
 
         const otherUserId =
@@ -236,29 +257,46 @@ const Messages = () => {
                 ? activeChat.participant2_id
                 : activeChat.participant1_id;
 
-        try {
-            const optimisticMsg = {
-                id: Date.now(),
-                conversation_id: activeChat.id,
-                sender_id: user.id,
-                receiver_id: otherUserId,
-                content: text,
-                created_at: new Date().toISOString(),
-            };
-            setMessages((prev) => [...prev, optimisticMsg]);
-            setTimeout(() => scrollToBottom(true), 50);
+        if (!otherUserId) {
+            showToast('Recipient not found for this conversation.', 'error');
+            return;
+        }
 
-            const { error: msgError } = await supabase.from('messages').insert([{
-                conversation_id: activeChat.id,
-                sender_id: user.id,
-                receiver_id: otherUserId,
-                content: text,
-            }]);
+        const tempId = `temp-${Date.now()}`;
+        const nowIso = new Date().toISOString();
+        const optimisticMsg = {
+            id: tempId,
+            conversation_id: activeChat.id,
+            sender_id: user.id,
+            receiver_id: otherUserId,
+            content: text,
+            created_at: nowIso,
+        };
+
+        setMessages((prev) => [...prev, optimisticMsg]);
+        setTimeout(() => scrollToBottom(true), 50);
+
+        try {
+            const { data: insertedMsg, error: msgError } = await supabase
+                .from('messages')
+                .insert([{
+                    conversation_id: activeChat.id,
+                    sender_id: user.id,
+                    receiver_id: otherUserId,
+                    content: text,
+                }])
+                .select('*')
+                .single();
+
             if (msgError) throw msgError;
+
+            if (insertedMsg) {
+                setMessages((prev) => prev.map((m) => (m.id === tempId ? insertedMsg : m)));
+            }
 
             await supabase
                 .from('conversations')
-                .update({ last_message: text, updated_at: new Date() })
+                .update({ last_message: text, updated_at: nowIso })
                 .eq('id', activeChat.id);
 
             await supabase.from('notifications').insert([{
@@ -269,13 +307,20 @@ const Messages = () => {
                 is_read: false,
             }]);
 
-            const template = EMAIL_TEMPLATES.NEW_MESSAGE(user.user_metadata?.username || 'Someone', text);
-            sendEmailNotification({
-                recipientUserId: otherUserId,
-                ...template,
-            });
+            // Only email if recipient is NOT currently online
+            const recipientOnline = onlineUserIdsRef.current.has(otherUserId);
+            if (!recipientOnline) {
+                const template = EMAIL_TEMPLATES.NEW_MESSAGE(user.user_metadata?.username || 'Someone', text);
+                sendEmailNotification({
+                    recipientUserId: otherUserId,
+                    template: template.template,
+                    data: { ...template.data, recipientOnline: false },
+                });
+            }
         } catch (error) {
             console.error('Send error:', error);
+            setMessages((prev) => prev.filter((m) => m.id !== tempId));
+            setNewMessage(text);
             showToast('Failed to send message. Please try again.', 'error');
         }
     };
@@ -659,16 +704,19 @@ const Messages = () => {
                     display: flex;
                     flex-direction: column;
                     min-height: 0;
+                    min-width: 0;
                     background: var(--color-bg);
                 }
                 .hp-thread-header {
+                    flex-shrink: 0;
                     padding: var(--space-3) var(--space-5);
                     border-bottom: 1px solid var(--color-border);
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
                     gap: var(--space-3);
-                    background: var(--color-bg);
+                    background: rgba(10, 10, 10, 0.96);
+                    backdrop-filter: blur(8px);
                 }
                 .hp-thread-back {
                     display: none;
@@ -700,7 +748,9 @@ const Messages = () => {
 
                 .hp-messages-scroll {
                     flex: 1;
+                    min-height: 0;
                     overflow-y: auto;
+                    overscroll-behavior: contain;
                     padding: var(--space-5);
                     display: flex;
                     flex-direction: column;
@@ -721,21 +771,23 @@ const Messages = () => {
 
                 .hp-bubble {
                     max-width: 72%;
-                    padding: var(--space-3) var(--space-4);
-                    border-radius: var(--radius);
+                    padding: 10px 14px;
+                    border-radius: 16px;
                     display: flex;
                     flex-direction: column;
                     gap: 4px;
+                    box-shadow: var(--shadow-sm);
                 }
                 .hp-bubble.sent {
                     background: var(--color-primary);
                     color: var(--color-text);
-                    border-bottom-right-radius: 2px;
+                    border-bottom-right-radius: 4px;
                 }
                 .hp-bubble.received {
-                    background: var(--color-surface-white);
-                    color: var(--color-text-on-white);
-                    border-bottom-left-radius: 2px;
+                    background: var(--color-surface-elevated);
+                    color: var(--color-text);
+                    border: 1px solid var(--color-border);
+                    border-bottom-left-radius: 4px;
                 }
                 .hp-bubble p {
                     margin: 0;
@@ -750,21 +802,25 @@ const Messages = () => {
                 }
 
                 .hp-thread-input-bar {
+                    flex-shrink: 0;
                     padding: var(--space-3) var(--space-4);
+                    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
                     border-top: 1px solid var(--color-border);
                     display: flex;
                     align-items: center;
-                    gap: var(--space-3);
-                    background: var(--color-bg);
+                    gap: var(--space-2);
+                    background: rgba(10, 10, 10, 0.98);
                 }
                 .hp-thread-input-bar input {
                     flex: 1;
+                    min-width: 0;
+                    width: 100%;
                     background: var(--color-surface-elevated);
-                    border: 1px solid var(--color-border);
-                    border-radius: var(--radius);
-                    padding: var(--space-3) var(--space-4);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius-full);
+                    padding: 10px 16px;
                     color: var(--color-text);
-                    font-size: var(--text-sm);
+                    font-size: 16px; /* Prevents iOS auto-zoom on focus */
                 }
                 .hp-thread-input-bar input::placeholder { color: var(--color-text-subtle); }
                 .hp-thread-input-bar input:focus {
@@ -782,7 +838,8 @@ const Messages = () => {
                 @media (max-width: 768px) {
                     .hp-messages-shell {
                         grid-template-columns: 1fr;
-                        height: calc(100vh - 160px);
+                        height: calc(100dvh - 140px);
+                        max-height: calc(100dvh - 140px);
                     }
                     .hp-messages-shell.has-active-chat .hp-chat-sidebar {
                         display: none;
@@ -792,9 +849,26 @@ const Messages = () => {
                     }
                     .hp-messages-shell.has-active-chat .hp-chat-thread {
                         position: fixed;
-                        inset: 0;
-                        z-index: 120;
+                        top: 0;
+                        left: 0;
+                        right: 0;
+                        bottom: 0;
+                        z-index: 1200;
                         height: 100vh;
+                        height: 100dvh;
+                        max-height: 100dvh;
+                        width: 100vw;
+                        max-width: 100vw;
+                    }
+                    .hp-thread-header {
+                        padding: var(--space-3);
+                    }
+                    .hp-messages-scroll {
+                        padding: var(--space-4) var(--space-3);
+                    }
+                    .hp-thread-input-bar {
+                        padding: var(--space-2) var(--space-3);
+                        padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
                     }
                     .hp-thread-back {
                         display: inline-flex;

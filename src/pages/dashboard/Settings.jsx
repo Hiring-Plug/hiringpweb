@@ -564,21 +564,23 @@ const Settings = () => {
             {/* PRIVACY TAB */}
             {activeTab === 'privacy' && (
                 <div className="hp-settings-stack">
-                    <Card
-                        title="CV & Resume Data"
-                        subtitle="Remove parsed work experience and education imported from your CV."
-                        interactive={false}
-                    >
-                        <div className="hp-privacy-row">
-                            <div className="hp-privacy-copy">
-                                <FaFileAlt className="hp-privacy-ic" />
-                                <span>Clears your imported experience and education entries from your profile.</span>
+                    {!isProject && (
+                        <Card
+                            title="CV & Resume Data"
+                            subtitle="Remove parsed work experience and education imported from your CV."
+                            interactive={false}
+                        >
+                            <div className="hp-privacy-row">
+                                <div className="hp-privacy-copy">
+                                    <FaFileAlt className="hp-privacy-ic" />
+                                    <span>Clears your imported experience and education entries from your profile.</span>
+                                </div>
+                                <Button variant="outline" size="sm" onClick={handleDeleteCv} disabled={saving}>
+                                    <FaTrash size={11} /> Delete CV
+                                </Button>
                             </div>
-                            <Button variant="outline" size="sm" onClick={handleDeleteCv} disabled={saving}>
-                                <FaTrash size={11} /> Delete CV
-                            </Button>
-                        </div>
-                    </Card>
+                        </Card>
+                    )}
 
                     <Card
                         title="Delete Account"

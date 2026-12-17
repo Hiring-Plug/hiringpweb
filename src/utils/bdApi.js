@@ -1,0 +1,82 @@
+import { supabase } from '../supabaseClient';
+
+async function invokeBdFn(body) {
+    if (!supabase) {
+        throw new Error('Supabase client is not configured.');
+    }
+
+    const { data, error } = await supabase.functions.invoke('bd-commission', { body });
+
+    if (error) {
+        let serverMessage = '';
+        try {
+            if (error.context && typeof error.context.json === 'function') {
+                const parsed = await error.context.json();
+                serverMessage = parsed?.error || '';
+            }
+        } catch {
+            // Ignore JSON parse failure
+        }
+        throw new Error(serverMessage || error.message || 'BD commission request failed.');
+    }
+
+    if (data?.error) {
+        throw new Error(data.error);
+    }
+
+    return data;
+}
+
+export function fetchBdDashboard() {
+    return invokeBdFn({ action: 'bd_get_dashboard' });
+}
+
+export function updateBdWallet(walletAddress) {
+    return invokeBdFn({ action: 'bd_update_wallet', walletAddress });
+}
+
+export function adminListVerifications() {
+    return invokeBdFn({ action: 'admin_list_verifications' });
+}
+
+export function adminApproveVerification(projectId) {
+    return invokeBdFn({ action: 'admin_approve_verification', projectId });
+}
+
+export function adminRejectVerification(projectId, reason = '') {
+    return invokeBdFn({ action: 'admin_reject_verification', projectId, reason });
+}
+
+export function adminListLedger() {
+    return invokeBdFn({ action: 'admin_list_ledger' });
+}
+
+export function adminMarkLedgerPaid(ledgerId, paidNote = '') {
+    return invokeBdFn({ action: 'admin_mark_paid', ledgerId, paidNote });
+}
+
+export function adminApproveCommission(ledgerId) {
+    return invokeBdFn({ action: 'admin_approve_commission', ledgerId });
+}
+
+export function adminGetSettings() {
+    return invokeBdFn({ action: 'admin_get_settings' });
+}
+
+export function adminUpdateSettings(settings) {
+    return invokeBdFn({ action: 'admin_update_settings', ...settings });
+}
+
+export function adminWaiveVerificationPayment(email) {
+    return invokeBdFn({ action: 'admin_waive_verification_payment', email });
+}
+
+export function adminRecordServicePayment({ projectId, amountCents, description, txHash }) {
+    return invokeBdFn({
+        action: 'admin_record_service_payment',
+        projectId,
+        amountCents,
+        description,
+        txHash,
+    });
+}

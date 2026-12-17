@@ -24,3 +24,23 @@ entrypoint = "./functions/parse-cv/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/apply-job/index.ts"
+
+[functions.project-verification]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/project-verification/index.ts"
+
+[functions.create-job]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/create-job/index.ts"
+
+[functions.verify-verification-payment]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/verify-verification-payment/index.ts"
+
+[functions.bd-commission]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/bd-commission/index.ts"

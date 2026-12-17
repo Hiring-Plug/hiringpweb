@@ -29,6 +29,7 @@ import Badge from '../components/Badge';
 import EmptyState from '../components/EmptyState';
 import Skeleton from '../components/Skeleton';
 import SEO from '../components/SEO';
+import VerificationBadge from '../components/VerificationBadge';
 import blucmk from '../assets/blucmk.png';
 import goldcmk from '../assets/goldcmk.png';
 import { formatSocialLink } from '../utils/socialLinks';
@@ -36,11 +37,12 @@ import { formatSocialLink } from '../utils/socialLinks';
 const PublicProfile = () => {
     const { username } = useParams();
     const navigate = useNavigate();
-    const { user } = useAuth();
+    const { user, loading: authLoading } = useAuth();
     const { showToast } = useToast();
 
     const [loading, setLoading] = useState(true);
     const [profile, setProfile] = useState(null);
+    const [verification, setVerification] = useState(null);
     const [jobs, setJobs] = useState([]);
     const [error, setError] = useState(null);
     const [followStatus, setFollowStatus] = useState(null); // 'following', 'pending', 'connected', or null
@@ -124,8 +126,15 @@ const PublicProfile = () => {
 
                 if (isProject) {
                     fetchProjectJobs(data.id);
+                    const { data: verifData } = await supabase
+                        .from('project_verifications')
+                        .select('*')
+                        .eq('project_id', data.id)
+                        .maybeSingle();
+                    setVerification(verifData || null);
                 } else {
                     setJobs([]);
+                    setVerification(null);
                 }
 
                 fetchFollowData(data.id);
@@ -151,6 +160,21 @@ const PublicProfile = () => {
             fetchFollowData(profile.id);
         }
     }, [user, profile?.id, fetchFollowData]);
+
+    useEffect(() => {
+        if (authLoading || !profile?.id || !supabase) return;
+        if (user?.id === profile.id) return;
+
+        const viewKey = `hp_viewed_profile_${profile.id}`;
+        if (sessionStorage.getItem(viewKey)) return;
+
+        sessionStorage.setItem(viewKey, '1');
+        supabase
+            .rpc('increment_profile_views', { target_profile_id: profile.id })
+            .then(({ error: rpcErr }) => {
+                if (rpcErr) console.error('Error incrementing profile views:', rpcErr);
+            });
+    }, [authLoading, profile?.id, user?.id]);
 
     const handleShare = async () => {
         const publicUrl = window.location.href;
@@ -364,11 +388,11 @@ const PublicProfile = () => {
                                     ) : (
                                         <>
                                             <h1>{displayName}</h1>
-                                            <img
-                                                src={isProject ? goldcmk : blucmk}
-                                                alt="Verified"
-                                                className="hp-verified-icon"
-                                                title={isProject ? 'Verified Project' : 'Verified Talent'}
+                                            <VerificationBadge
+                                                isProject={isProject}
+                                                verification={verification}
+                                                goldcmkSrc={goldcmk}
+                                                blucmkSrc={blucmk}
                                             />
                                             <Badge variant="orange">{isProject ? 'Project' : 'Talent'}</Badge>
                                             {isProject && jobs.length > 0 && (

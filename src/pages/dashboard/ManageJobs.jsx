@@ -6,9 +6,10 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../context/useToast';
 import { useConfirm } from '../../components/useConfirm';
 import Button from '../../components/Button';
-import { FaPlus, FaEye, FaEdit, FaTrash, FaBriefcase, FaUsers } from 'react-icons/fa';
+import Badge from '../../components/Badge';
+import { FaPlus, FaEye, FaEdit, FaTrash, FaBriefcase, FaUsers, FaShieldAlt } from 'react-icons/fa';
 
-const ManageJobs = () => {
+const ManageJobs = ({ jobLimit }) => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const { showToast } = useToast();
@@ -86,13 +87,47 @@ const ManageJobs = () => {
         <div className="manage-jobs-panel">
             <div className="panel-header">
                 <div>
-                    <h3>Company Roles</h3>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <h3>Company Roles</h3>
+                        {jobLimit && !jobLimit.isVerified && (
+                            <Badge variant={jobLimit.isLimitReached ? 'warning' : 'default'}>
+                                {jobLimit.used} of {jobLimit.limit} free job posts used
+                            </Badge>
+                        )}
+                    </div>
                     <p>Manage and track your active job listings.</p>
                 </div>
-                <Button variant="primary" size="sm" onClick={() => navigate('/app/jobs')}>
+                <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={Boolean(jobLimit?.isLimitReached)}
+                    onClick={() => navigate('/app/jobs')}
+                >
                     <FaPlus /> Create New Role
                 </Button>
             </div>
+
+            {jobLimit?.isLimitReached && (
+                <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                    padding: '12px 14px',
+                    marginBottom: '16px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-primary-border)',
+                    background: 'var(--color-primary-soft)',
+                }}>
+                    <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>
+                        You've used your {jobLimit.limit} free job posts. Verify your project to post more.
+                    </span>
+                    <Button variant="primary" size="sm" onClick={() => navigate('/app/verification')}>
+                        <FaShieldAlt /> Get verified
+                    </Button>
+                </div>
+            )}
 
             {loading ? (
                 <div className="loading-state">Loading your roles...</div>
@@ -100,7 +135,12 @@ const ManageJobs = () => {
                 <div className="empty-state">
                     <FaBriefcase className="empty-icon" />
                     <p>No active job listings. Start by creating your first role.</p>
-                    <Button variant="outline" size="sm" onClick={() => navigate('/app/jobs')}>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(jobLimit?.isLimitReached)}
+                        onClick={() => navigate('/app/jobs')}
+                    >
                         Post a Job
                     </Button>
                 </div>
