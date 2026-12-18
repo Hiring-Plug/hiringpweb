@@ -1,10 +1,51 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { AuthContext } from './useAuth';
 
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
+    const lastActivityRef = useRef(Date.now());
+    const refreshingRef = useRef(false);
+
+    const handleSessionExpired = useCallback(async () => {
+        if (!supabase) return;
+        try {
+            await supabase.auth.signOut({ scope: 'local' });
+        } catch {
+            // Ignore local signOut error
+        }
+        setUser(null);
+        if (window.location.pathname.startsWith('/app') || window.location.pathname === '/onboarding') {
+            window.location.assign('/login');
+        }
+    }, []);
+
+    const ensureFreshSession = useCallback(async () => {
+        if (!supabase || refreshingRef.current) return;
+        refreshingRef.current = true;
+        try {
+            const { data: { session }, error } = await supabase.auth.getSession();
+            if (error || !session) {
+                return;
+            }
+            const expiresAtMs = (session.expires_at || 0) * 1000;
+            const now = Date.now();
+            // Refresh if expired or within 5 minutes of expiring
+            if (expiresAtMs > 0 && expiresAtMs - now < 5 * 60 * 1000) {
+                const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+                if (refreshErr || !refreshed?.session) {
+                    await handleSessionExpired();
+                } else {
+                    setUser(refreshed.session.user || null);
+                }
+            }
+        } catch {
+            // Network offline — don't force logout until online check or 401
+        } finally {
+            refreshingRef.current = false;
+        }
+    }, [handleSessionExpired]);
 
     useEffect(() => {
         const getSession = async () => {
@@ -14,7 +55,21 @@ export const AuthProvider = ({ children }) => {
             }
             try {
                 const { data: { session } } = await supabase.auth.getSession();
-                setUser(session?.user || null);
+                if (session) {
+                    const expiresAtMs = (session.expires_at || 0) * 1000;
+                    if (expiresAtMs > 0 && expiresAtMs <= Date.now()) {
+                        const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+                        if (refreshErr || !refreshed?.session) {
+                            await handleSessionExpired();
+                            return;
+                        }
+                        setUser(refreshed.session.user || null);
+                    } else {
+                        setUser(session.user || null);
+                    }
+                } else {
+                    setUser(null);
+                }
             } catch (err) {
                 console.error('Session fetch error:', err);
             } finally {
@@ -26,13 +81,63 @@ export const AuthProvider = ({ children }) => {
 
         if (!supabase) return;
 
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+            if (event === 'SIGNED_OUT') {
+                setUser(null);
+                setLoading(false);
+                return;
+            }
             setUser(session?.user || null);
             setLoading(false);
         });
 
-        return () => subscription.unsubscribe();
-    }, []);
+        const onForceExpired = () => {
+            handleSessionExpired();
+        };
+        window.addEventListener('hp-session-expired', onForceExpired);
+
+        return () => {
+            subscription.unsubscribe();
+            window.removeEventListener('hp-session-expired', onForceExpired);
+        };
+    }, [handleSessionExpired]);
+
+    // Keep session active while user is interacting & online, and check when returning to tab
+    useEffect(() => {
+        if (!user || !supabase) return;
+
+        const markActivity = () => {
+            lastActivityRef.current = Date.now();
+        };
+
+        const onVisibilityOrFocus = () => {
+            if (document.visibilityState === 'visible' && navigator.onLine) {
+                ensureFreshSession();
+            }
+        };
+
+        const keepAliveTimer = setInterval(() => {
+            const recentlyActive = Date.now() - lastActivityRef.current < 10 * 60 * 1000;
+            if (recentlyActive && navigator.onLine && document.visibilityState === 'visible') {
+                ensureFreshSession();
+            }
+        }, 4 * 60 * 1000);
+
+        window.addEventListener('pointerdown', markActivity, { passive: true });
+        window.addEventListener('keydown', markActivity, { passive: true });
+        window.addEventListener('focus', onVisibilityOrFocus);
+        window.addEventListener('online', onVisibilityOrFocus);
+        document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+        return () => {
+            clearInterval(keepAliveTimer);
+            window.removeEventListener('pointerdown', markActivity);
+            window.removeEventListener('keydown', markActivity);
+            window.removeEventListener('focus', onVisibilityOrFocus);
+            window.removeEventListener('online', onVisibilityOrFocus);
+            document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+        };
+    }, [user, ensureFreshSession]);
 
     // Legacy emailed-link signup (kept intact until confirmed for removal)
     const signUp = async (email, password, metadata) => {
@@ -111,12 +216,13 @@ export const AuthProvider = ({ children }) => {
         });
     };
 
-    const verifySignupOtp = async (email, code, intent = '') => {
+    const verifySignupOtp = async (email, code, intent = '', extra = {}) => {
         const data = await invokeSignupOtp({
             action: 'verify',
             email,
             code,
             intent,
+            ...extra,
         });
 
         if (data?.action_link) {

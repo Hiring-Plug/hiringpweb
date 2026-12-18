@@ -370,25 +370,32 @@ serve(async (req) => {
 
         if (existingUser) {
           if (existingUser.email_confirmed_at) {
-            return jsonResponse({
-              error: 'An account with this email already exists. Please log in instead.',
-              code: 'EMAIL_EXISTS',
-            }, 409, corsHeaders);
+            if (role === 'bd') {
+              // Allow adding a BD profile to an existing confirmed account after OTP verification
+              // without mutating or revealing account details beforehand.
+              userId = existingUser.id;
+            } else {
+              return jsonResponse({
+                error: 'An account with this email already exists. Please log in instead.',
+                code: 'EMAIL_EXISTS',
+              }, 409, corsHeaders);
+            }
+          } else {
+            const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
+              password,
+              user_metadata: {
+                ...existingUser.user_metadata,
+                username: username || existingUser.user_metadata?.username,
+                role,
+                primary_skill: primarySkill,
+                referral_code: referralCode || existingUser.user_metadata?.referral_code || '',
+                bd_wallet_address: bdWalletAddress || existingUser.user_metadata?.bd_wallet_address || '',
+                onboarding_completed: role === 'bd',
+              },
+            });
+            if (updateErr) throw updateErr;
+            userId = existingUser.id;
           }
-          const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
-            password,
-            user_metadata: {
-              ...existingUser.user_metadata,
-              username: username || existingUser.user_metadata?.username,
-              role,
-              primary_skill: primarySkill,
-              referral_code: referralCode || existingUser.user_metadata?.referral_code || '',
-              bd_wallet_address: bdWalletAddress || existingUser.user_metadata?.bd_wallet_address || '',
-              onboarding_completed: role === 'bd',
-            },
-          });
-          if (updateErr) throw updateErr;
-          userId = existingUser.id;
         } else {
           const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
             email: rawEmail,
@@ -542,6 +549,8 @@ serve(async (req) => {
       }
 
       const intent = typeof body?.intent === 'string' ? body.intent : '';
+      const bodyBdWallet = typeof body?.bd_wallet_address === 'string' ? body.bd_wallet_address.trim() : '';
+      const bodyBdName = typeof body?.bd_display_name === 'string' ? body.bd_display_name.trim() : '';
 
       const authUser = otpRow.user_id
         ? (await supabaseAdmin.auth.admin.getUserById(otpRow.user_id)).data?.user
@@ -681,14 +690,20 @@ serve(async (req) => {
       if (existingBd) {
         bdRow = existingBd;
       } else if (userRole === 'bd' || intent === 'bd_signup') {
-        const bdStatus = meta.bd_wallet_address ? 'active' : 'pending_setup';
+        const resolvedWallet = /^0x[a-fA-F0-9]{40}$/.test(bodyBdWallet)
+          ? bodyBdWallet
+          : /^0x[a-fA-F0-9]{40}$/.test(String(meta.bd_wallet_address || ''))
+            ? String(meta.bd_wallet_address)
+            : null;
+        const resolvedName = bodyBdName || meta.username || rawEmail.split('@')[0];
+        const bdStatus = resolvedWallet ? 'active' : 'pending_setup';
         const { data: insertedBd, error: bdInsErr } = await supabaseAdmin
           .from('bd_profiles')
           .insert([{
             user_id: authUser.id,
-            display_name: meta.username || rawEmail.split('@')[0],
+            display_name: resolvedName,
             referral_code: generatedBdCode || genCode(),
-            wallet_address: meta.bd_wallet_address || null,
+            wallet_address: resolvedWallet,
             status: bdStatus,
           }])
           .select('id, status, referral_code')

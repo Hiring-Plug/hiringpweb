@@ -184,7 +184,7 @@ const Signup = () => {
         setLoading(true);
 
         try {
-            if (supabase) {
+            if (supabase && formData.role !== 'bd') {
                 const { data: taken } = await supabase
                     .from('profiles')
                     .select('id')
@@ -264,7 +264,28 @@ const Signup = () => {
         setVerifyingOtp(true);
 
         try {
-            await verifySignupOtp(pendingEmail, cleanCode);
+            const isBd = formData.role === 'bd';
+            const res = await verifySignupOtp(
+                pendingEmail,
+                cleanCode,
+                isBd ? 'bd_signup' : '',
+                isBd
+                    ? {
+                        bd_wallet_address: formData.bdWalletAddress.trim(),
+                        bd_display_name: formData.username.trim(),
+                    }
+                    : {},
+            );
+            if (isBd) {
+                if (res?.needs_bd_setup) {
+                    showToast('Email verified! Complete your BD setup.', 'success');
+                    navigate('/bd/signup');
+                } else {
+                    showToast('BD profile activated!', 'success');
+                    navigate('/app/dashboard', { replace: true });
+                }
+                return;
+            }
             showToast('Email verified! Let\'s set up your profile.', 'success');
             navigate('/onboarding');
         } catch (err) {

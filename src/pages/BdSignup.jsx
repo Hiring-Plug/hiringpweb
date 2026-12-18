@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
-import { completeBdSetup } from '../utils/bdApi';
+import { completeBdSetup, getAccountProfiles } from '../utils/bdApi';
 import Button from '../components/Button';
 import Card from '../components/Card';
 import Badge from '../components/Badge';
@@ -10,7 +10,7 @@ import logo from '../assets/banner-dark-transparent.png';
 import { FaArrowRight, FaCheckCircle, FaCopy, FaShieldAlt, FaSpinner, FaUserTie } from 'react-icons/fa';
 
 const BdSignup = () => {
-    const { requestBdSignupOtp, verifySignupOtp } = useAuth();
+    const { user, requestBdSignupOtp, verifySignupOtp } = useAuth();
     const { showToast } = useToast();
     const navigate = useNavigate();
 
@@ -27,6 +27,17 @@ const BdSignup = () => {
     const [termsAccepted, setTermsAccepted] = useState(false);
     const [policiesAccepted, setPoliciesAccepted] = useState(false);
     const [createdBd, setCreatedBd] = useState(null);
+
+    useEffect(() => {
+        if (!user?.id) return;
+        getAccountProfiles()
+            .then((acct) => {
+                if (acct?.has_bd && acct?.bd_profile?.status === 'pending_setup') {
+                    setStep('setup');
+                }
+            })
+            .catch(() => {});
+    }, [user?.id]);
 
     useEffect(() => {
         if (resendCooldown <= 0) return;

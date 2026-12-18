@@ -1,14 +1,33 @@
 import { supabase } from '../supabaseClient';
 
+async function ensureValidSessionBeforeCall() {
+    if (!supabase) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+        window.dispatchEvent(new CustomEvent('hp-session-expired'));
+        throw new Error('Your session has expired. Please sign in again.');
+    }
+    const expiresAtMs = (session.expires_at || 0) * 1000;
+    if (expiresAtMs > 0 && expiresAtMs - Date.now() < 60 * 1000) {
+        const { data: refreshed, error } = await supabase.auth.refreshSession();
+        if (error || !refreshed?.session) {
+            window.dispatchEvent(new CustomEvent('hp-session-expired'));
+            throw new Error('Your session has expired. Please sign in again.');
+        }
+    }
+}
+
 async function invokeBdFn(body) {
     if (!supabase) {
         throw new Error('Supabase client is not configured.');
     }
 
+    await ensureValidSessionBeforeCall();
     const { data, error } = await supabase.functions.invoke('bd-commission', { body });
 
     if (error) {
         let serverMessage = '';
+        let status = error?.context?.status;
         try {
             if (error.context && typeof error.context.json === 'function') {
                 const parsed = await error.context.json();
@@ -16,6 +35,9 @@ async function invokeBdFn(body) {
             }
         } catch {
             // Ignore JSON parse failure
+        }
+        if (status === 401 || /expired session|invalid.*session|authentication required/i.test(serverMessage)) {
+            window.dispatchEvent(new CustomEvent('hp-session-expired'));
         }
         throw new Error(serverMessage || error.message || 'BD commission request failed.');
     }
