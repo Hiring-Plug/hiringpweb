@@ -20,11 +20,12 @@ const Signup = () => {
     const searchParams = new URLSearchParams(location.search);
     const nextParam = searchParams.get('next');
     const roleParam = searchParams.get('role');
-    const initialRole = roleParam === 'bd' || roleParam === 'project' ? roleParam : 'talent';
+    const refParam = searchParams.get('ref');
+    const initialRole = roleParam === 'bd' || roleParam === 'project' || refParam ? (roleParam === 'bd' ? 'bd' : 'project') : 'talent';
     const isApplyGate = Boolean(getPendingApply() || (nextParam && nextParam.includes('apply=1')));
 
     // Auth Method State
-    const [authMethod, setAuthMethod] = useState(roleParam === 'bd' ? 'email' : null); // 'email' | 'wallet' | null
+    const [authMethod, setAuthMethod] = useState(roleParam === 'bd' || roleParam === 'project' || refParam ? 'email' : null); // 'email' | 'wallet' | null
 
     // Form State
     const [formData, setFormData] = useState({
@@ -35,6 +36,8 @@ const Signup = () => {
         primarySkill: roleParam === 'bd' ? 'bd' : '',
         bdWalletAddress: '',
     });
+    const [acceptedPolicies, setAcceptedPolicies] = useState(false);
+    const [acceptedBdTerms, setAcceptedBdTerms] = useState(false);
 
     // 6-digit OTP Verification State
     const [otpStep, setOtpStep] = useState(false);
@@ -158,6 +161,14 @@ const Signup = () => {
         }
         if (!formData.primarySkill) {
             setError('Please select your primary focus.');
+            return;
+        }
+        if (!acceptedPolicies) {
+            setError('Please accept the Terms and Conditions and Privacy Policy to sign up.');
+            return;
+        }
+        if (formData.role === 'bd' && !acceptedBdTerms) {
+            setError('Please accept the Business Developer Terms to sign up as a BD.');
             return;
         }
 
@@ -664,6 +675,62 @@ const Signup = () => {
                                         <input type="hidden" name="primarySkill" value={formData.primarySkill} required />
                                     </div>
                                 </div>
+
+                                <div className="form-row">
+                                    <label style={{
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: '10px',
+                                        fontSize: '0.82rem',
+                                        color: '#ccc',
+                                        cursor: 'pointer',
+                                        lineHeight: 1.45,
+                                    }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={acceptedPolicies}
+                                            onChange={(e) => setAcceptedPolicies(e.target.checked)}
+                                            style={{ marginTop: '3px', accentColor: 'var(--primary-orange)' }}
+                                        />
+                                        <span>
+                                            I agree to the{' '}
+                                            <Link to="/terms" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-orange)', textDecoration: 'underline' }}>
+                                                Terms and Conditions
+                                            </Link>{' '}
+                                            and{' '}
+                                            <Link to="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-orange)', textDecoration: 'underline' }}>
+                                                Privacy Policy
+                                            </Link>.
+                                        </span>
+                                    </label>
+                                </div>
+
+                                {formData.role === 'bd' && (
+                                    <div className="form-row">
+                                        <label style={{
+                                            display: 'flex',
+                                            alignItems: 'flex-start',
+                                            gap: '10px',
+                                            fontSize: '0.82rem',
+                                            color: '#ccc',
+                                            cursor: 'pointer',
+                                            lineHeight: 1.45,
+                                        }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={acceptedBdTerms}
+                                                onChange={(e) => setAcceptedBdTerms(e.target.checked)}
+                                                style={{ marginTop: '3px', accentColor: 'var(--primary-orange)' }}
+                                            />
+                                            <span>
+                                                I accept the{' '}
+                                                <Link to="/bd-terms" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-orange)', textDecoration: 'underline' }}>
+                                                    Hiring Plug Business Developer Terms
+                                                </Link>.
+                                            </span>
+                                        </label>
+                                    </div>
+                                )}
 
                                 <Button variant="primary" type="submit" className="signup-btn" disabled={loading}>
                                     {loading ? 'Creating Account...' : 'Sign Up'}

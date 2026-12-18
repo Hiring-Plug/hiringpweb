@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import Navbar from './components/Navbar'
@@ -12,6 +12,8 @@ import Admin from './pages/Admin'
 import Communities from './pages/Communities'
 import Login from './pages/Login'
 import Signup from './pages/Signup'
+import BdSignup from './pages/BdSignup'
+import LegalDocument from './pages/LegalDocument'
 import Onboarding from './pages/Onboarding'
 import Litepaper from './pages/Litepaper'
 import DashboardLayout from './components/DashboardLayout'
@@ -26,6 +28,7 @@ import JobDetail from './pages/dashboard/JobDetail'
 import Applications from './pages/dashboard/Applications'
 import Settings from './pages/dashboard/Settings'
 import ProjectVerification from './pages/dashboard/ProjectVerification'
+import BdDashboard from './pages/dashboard/BdDashboard'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
 import ScrollToTop from './components/ScrollToTop'
@@ -45,10 +48,15 @@ import { config } from './utils/wagmi'
 const queryClient = new QueryClient()
 
 function ReferralCaptureHandler() {
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
-    captureReferralFromUrl(search);
-  }, [search]);
+    const captured = captureReferralFromUrl(search);
+    const params = new URLSearchParams(search);
+    if (pathname === '/' && params.get('ref') && captured) {
+      navigate(`/signup?role=project&ref=${encodeURIComponent(captured)}`, { replace: true });
+    }
+  }, [pathname, search, navigate]);
   return null;
 }
 
@@ -62,6 +70,13 @@ function AuthRedirectHandler() {
 
   useEffect(() => {
     if (auth && !loading && user && (pathname === '/login' || pathname === '/signup')) {
+      try {
+        if (pathname === '/login' && sessionStorage.getItem('hp_choosing_profile') === '1') {
+          return;
+        }
+      } catch {
+        // Ignore
+      }
       const needsOnboarding = user.user_metadata?.onboarding_completed === false;
       if (needsOnboarding) {
         navigate('/onboarding');
@@ -81,6 +96,43 @@ function AuthRedirectHandler() {
   }, [auth, user, loading, pathname, search, navigate]);
 
   return null;
+}
+
+function BdOnlyRoute() {
+  const { user } = useAuth();
+  const [status, setStatus] = useState('checking'); // 'checking' | 'allowed' | 'denied'
+
+  useEffect(() => {
+    if (!user?.id || !supabase) {
+      setStatus('denied');
+      return;
+    }
+    let cancelled = false;
+    supabase
+      .from('profiles')
+      .select('active_profile, role, account_type')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const active = data?.active_profile || data?.role || user.user_metadata?.active_profile || user.user_metadata?.role;
+        setStatus(active === 'bd' ? 'allowed' : 'denied');
+      })
+      .catch(() => {
+        if (!cancelled) setStatus('denied');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.user_metadata]);
+
+  if (status === 'checking') {
+    return <div style={{ color: '#fff', padding: '2rem' }}>Checking access...</div>;
+  }
+  if (status === 'denied') {
+    return <Navigate to="/app/dashboard" replace />;
+  }
+  return <BdDashboard />;
 }
 
 function App() {
@@ -154,12 +206,16 @@ function App() {
                           <Route path="/communities" element={<Communities />} />
                           <Route path="/login" element={<Login />} />
                           <Route path="/signup" element={<Signup />} />
+                          <Route path="/bd/signup" element={<BdSignup />} />
                           <Route path="/onboarding" element={
                             <ProtectedRoute>
                               <Onboarding />
                             </ProtectedRoute>
                           } />
                           <Route path="/litepaper" element={<Litepaper />} />
+                          <Route path="/terms" element={<LegalDocument type="terms" />} />
+                          <Route path="/privacy" element={<LegalDocument type="privacy" />} />
+                          <Route path="/bd-terms" element={<LegalDocument type="bdTerms" />} />
                           <Route path="/u/:username" element={<PublicProfile />} />
 
                           {/* Protected App Routes */}
@@ -177,6 +233,7 @@ function App() {
                             <Route path="jobs/:id" element={<JobDetail />} />
                             <Route path="applications" element={<Applications />} />
                             <Route path="verification" element={<ProjectVerification />} />
+                            <Route path="bd" element={<BdOnlyRoute />} />
                             <Route path="settings" element={<Settings />} />
                             {/* Redirect /app to /app/dashboard */}
                             <Route index element={<Navigate to="dashboard" replace />} />

@@ -300,8 +300,8 @@ serve(async (req) => {
       }, 429, corsHeaders);
     }
 
-    // 1. SEND / RESEND / LOGIN CODE
-    if (action === 'send' || action === 'resend' || action === 'login_send') {
+    // 1. SEND / RESEND / LOGIN CODE / BD_SEND
+    if (action === 'send' || action === 'resend' || action === 'login_send' || action === 'bd_send') {
       const cooldownRemaining = await getResendCooldownRemaining(supabaseAdmin, rawEmail, nowMs);
       if (cooldownRemaining > 0) {
         return jsonResponse({
@@ -314,7 +314,31 @@ serve(async (req) => {
       const existingUser = await findAuthUserByEmail(supabaseAdmin, rawEmail);
       let userId: string;
 
-      if (action === 'login_send') {
+      if (action === 'bd_send') {
+        // Never reveal whether the email exists or what role it has before OTP verification.
+        if (existingUser) {
+          userId = existingUser.id;
+        } else {
+          const randomPass = crypto.randomUUID() + '!Aa1';
+          const baseUsername = rawEmail.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '').slice(0, 20) || 'bdpartner';
+          const uniqueUsername = `${baseUsername}_${Math.floor(1000 + Math.random() * 9000)}`;
+          const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+            email: rawEmail,
+            password: randomPass,
+            email_confirm: false,
+            user_metadata: {
+              username: uniqueUsername,
+              role: 'bd',
+              account_type: 'bd',
+              active_profile: 'bd',
+              primary_skill: 'bd',
+              onboarding_completed: true,
+            },
+          });
+          if (createErr) throw createErr;
+          userId = created.user.id;
+        }
+      } else if (action === 'login_send') {
         if (!existingUser) {
           return jsonResponse({
             error: 'No account found with this email. Please sign up first.',
@@ -517,6 +541,8 @@ serve(async (req) => {
         }, 400, corsHeaders);
       }
 
+      const intent = typeof body?.intent === 'string' ? body.intent : '';
+
       const authUser = otpRow.user_id
         ? (await supabaseAdmin.auth.admin.getUserById(otpRow.user_id)).data?.user
         : await findAuthUserByEmail(supabaseAdmin, rawEmail);
@@ -528,44 +554,76 @@ serve(async (req) => {
         }, 404, corsHeaders);
       }
 
+      // Fetch existing profile before making any changes
+      const { data: existingProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role, account_type, active_profile, bd_referral_code, bd_wallet_address, referred_by_bd_id')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      const meta = authUser.user_metadata || {};
+      const resolvedAccountType = existingProfile?.account_type || existingProfile?.role || meta.role || 'talent';
+
+      // BD signup intent: block project accounts ONLY after OTP verification
+      if (intent === 'bd_signup' && resolvedAccountType === 'project') {
+        return jsonResponse({
+          error: 'This email is registered as a project. Please use a different email for a BD profile.',
+          code: 'PROJECT_EMAIL_BLOCKED',
+        }, 403, corsHeaders);
+      }
+
       const { error: confirmErr } = await supabaseAdmin.auth.admin.updateUserById(authUser.id, {
         email_confirm: true,
       });
       if (confirmErr) throw confirmErr;
 
-      // Ensure profile record exists and has BD / referral fields populated
-      // (a handle_new_user trigger may have already created the row during createUser)
-      const { data: existingProfile } = await supabaseAdmin
-        .from('profiles')
-        .select('id, bd_referral_code, bd_wallet_address, referred_by_bd_id')
-        .eq('id', authUser.id)
-        .maybeSingle();
-
-      const meta = authUser.user_metadata || {};
-      const userRole = meta.role || 'talent';
-      let generatedBdCode: string | null = existingProfile?.bd_referral_code || null;
-      if (userRole === 'bd' && !generatedBdCode) {
+      const userRole = resolvedAccountType;
+      const genCode = () => {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
         const bytes = new Uint8Array(6);
         crypto.getRandomValues(bytes);
-        generatedBdCode = 'HP' + Array.from(bytes).map((b) => chars[b % chars.length]).join('');
+        return 'HP' + Array.from(bytes).map((b) => chars[b % chars.length]).join('');
+      };
+
+      let generatedBdCode: string | null = existingProfile?.bd_referral_code || null;
+      if ((userRole === 'bd' || intent === 'bd_signup') && !generatedBdCode) {
+        generatedBdCode = genCode();
       }
 
       let referredByBdId: string | null = existingProfile?.referred_by_bd_id || null;
       let referredAt: string | null = null;
       if (userRole === 'project' && !referredByBdId && meta.referral_code) {
-        const { data: bdRow } = await supabaseAdmin
-          .from('profiles')
-          .select('id')
-          .ilike('bd_referral_code', String(meta.referral_code).trim())
-          .eq('role', 'bd')
-          .neq('id', authUser.id)
+        const cleanRef = String(meta.referral_code).trim();
+        const { data: bdFromTable } = await supabaseAdmin
+          .from('bd_profiles')
+          .select('user_id')
+          .ilike('referral_code', cleanRef)
+          .eq('status', 'active')
+          .neq('user_id', authUser.id)
           .maybeSingle();
-        if (bdRow?.id) {
-          referredByBdId = bdRow.id;
+
+        if (bdFromTable?.user_id) {
+          referredByBdId = bdFromTable.user_id;
           referredAt = nowIso;
+        } else {
+          const { data: bdRow } = await supabaseAdmin
+            .from('profiles')
+            .select('id')
+            .ilike('bd_referral_code', cleanRef)
+            .in('role', ['bd', 'talent'])
+            .neq('id', authUser.id)
+            .maybeSingle();
+          if (bdRow?.id) {
+            referredByBdId = bdRow.id;
+            referredAt = nowIso;
+          }
         }
       }
+
+      const targetActiveProfile =
+        intent === 'bd_signup'
+          ? 'bd'
+          : (existingProfile?.active_profile || userRole);
 
       if (!existingProfile) {
         const { error: profileErr } = await supabaseAdmin
@@ -574,6 +632,8 @@ serve(async (req) => {
             id: authUser.id,
             username: meta.username || rawEmail.split('@')[0],
             role: userRole,
+            account_type: userRole,
+            active_profile: targetActiveProfile,
             primary_skill: meta.primary_skill || '',
             bd_referral_code: generatedBdCode,
             bd_wallet_address: userRole === 'bd' && meta.bd_wallet_address ? meta.bd_wallet_address : null,
@@ -586,8 +646,12 @@ serve(async (req) => {
           console.error('[signup-otp] Profile insert error:', profileErr.message);
         }
       } else {
-        const patch: Record<string, unknown> = { role: userRole, updated_at: nowIso };
-        if (userRole === 'bd' && generatedBdCode && !existingProfile.bd_referral_code) {
+        const patch: Record<string, unknown> = {
+          account_type: existingProfile.account_type || userRole,
+          active_profile: targetActiveProfile,
+          updated_at: nowIso,
+        };
+        if ((userRole === 'bd' || intent === 'bd_signup') && generatedBdCode && !existingProfile.bd_referral_code) {
           patch.bd_referral_code = generatedBdCode;
         }
         if (userRole === 'bd' && meta.bd_wallet_address && !existingProfile.bd_wallet_address) {
@@ -606,16 +670,68 @@ serve(async (req) => {
         }
       }
 
+      // Ensure bd_profiles row exists for BD-only or bd_signup (pending_setup until short setup form is completed)
+      let bdRow: { status?: string } | null = null;
+      const { data: existingBd } = await supabaseAdmin
+        .from('bd_profiles')
+        .select('id, status, referral_code')
+        .eq('user_id', authUser.id)
+        .maybeSingle();
+
+      if (existingBd) {
+        bdRow = existingBd;
+      } else if (userRole === 'bd' || intent === 'bd_signup') {
+        const bdStatus = meta.bd_wallet_address ? 'active' : 'pending_setup';
+        const { data: insertedBd, error: bdInsErr } = await supabaseAdmin
+          .from('bd_profiles')
+          .insert([{
+            user_id: authUser.id,
+            display_name: meta.username || rawEmail.split('@')[0],
+            referral_code: generatedBdCode || genCode(),
+            wallet_address: meta.bd_wallet_address || null,
+            status: bdStatus,
+          }])
+          .select('id, status, referral_code')
+          .maybeSingle();
+        if (bdInsErr) {
+          console.error('[signup-otp] bd_profiles insert error:', bdInsErr.message);
+        } else {
+          bdRow = insertedBd;
+        }
+      }
+
+      if (intent === 'bd_signup') {
+        await supabaseAdmin.auth.admin.updateUserById(authUser.id, {
+          user_metadata: {
+            ...meta,
+            active_profile: 'bd',
+          },
+        });
+      }
+
       const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
         type: 'magiclink',
         email: rawEmail,
       });
       if (linkErr) throw linkErr;
 
+      const hasProject = userRole === 'project';
+      const hasTalent = userRole === 'talent';
+      const hasBd = !hasProject && Boolean(bdRow || userRole === 'bd');
+
       return jsonResponse({
         success: true,
         user_id: authUser.id,
         action_link: linkData.properties.action_link,
+        needs_bd_setup: (intent === 'bd_signup' || userRole === 'bd') && bdRow?.status !== 'active',
+        profiles_summary: {
+          account_type: userRole,
+          active_profile: targetActiveProfile,
+          has_talent: hasTalent,
+          has_bd: hasBd,
+          has_project: hasProject,
+          bd_status: bdRow?.status || null,
+        },
       }, 200, corsHeaders);
     }
 

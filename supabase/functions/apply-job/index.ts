@@ -78,6 +78,28 @@ serve(async (req) => {
   }
 
   try {
+    // Verify active profile is 'talent'
+    const { data: applicantProfile } = await supabaseAdmin
+      .from('profiles')
+      .select('role, account_type, active_profile')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const activeProfile =
+      applicantProfile?.active_profile ||
+      applicantProfile?.role ||
+      user.user_metadata?.active_profile ||
+      user.user_metadata?.role ||
+      'talent';
+
+    if (activeProfile !== 'talent') {
+      return jsonResponse(
+        { error: 'Only active talent profiles can apply to jobs. Switch to your Talent profile first.', code: 'TALENT_PROFILE_REQUIRED' },
+        403,
+        corsHeaders,
+      );
+    }
+
     const body = await req.json();
     const jobId = typeof body?.jobId === 'string' ? body.jobId.trim() : '';
     const coverLetter = typeof body?.coverLetter === 'string' ? body.coverLetter.trim() : '';

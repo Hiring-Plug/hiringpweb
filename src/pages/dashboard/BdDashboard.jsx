@@ -12,7 +12,6 @@ import {
     FaCoins,
     FaCopy,
     FaDollarSign,
-    FaLightbulb,
     FaLink,
     FaSpinner,
     FaUsers,
@@ -84,7 +83,7 @@ const BdDashboard = () => {
     }, [loadData]);
 
     const refCode = bdProfile?.bd_referral_code || '';
-    const prodRefLink = refCode ? `https://hiringplug.xyz/?ref=${refCode}` : '';
+    const prodRefLink = refCode ? `https://hiringplug.xyz/signup?role=project&ref=${refCode}` : '';
 
     const handleCopyLink = async () => {
         if (!prodRefLink) return;
@@ -239,19 +238,31 @@ const BdDashboard = () => {
 
             {referredProjects.length === 0 ? (
                 <Card
-                    title="No Referred Projects Yet"
-                    subtitle="Share your link to start building your commission pipeline"
+                    title="Start Referring Projects"
+                    subtitle="3 simple steps to earn HPLUG & USD commissions"
                     interactive={false}
                 >
-                    <div className="hp-bd-empty">
-                        <FaLightbulb className="hp-bd-empty-ic" />
-                        <div>
-                            <strong>Tips for sharing your referral link:</strong>
-                            <ul>
-                                <li>Send <code>{prodRefLink}</code> directly to founders and hiring managers before they create a project account.</li>
-                                <li>Highlight that project verification unlocks a gold badge and unlimited job posts (with $19 base verification).</li>
-                                <li>You earn {config.TOKEN_UPFRONT_AMOUNT} HPLUG (up to {config.TOKEN_UPFRONT_HOLD_DAYS} days for funds approval &amp; disbursement) + {config.VERIFICATION_FEE_PCT}% USD on verification approval, plus {config.SERVICE_SPEND_PCT}% USD for {config.SERVICE_SPEND_WINDOW_MONTHS} months and {config.TOKEN_AFTER_SPEND_AMOUNT} HPLUG after ${(config.SPEND_THRESHOLD_CENTS / 100).toFixed(0)} service spend.</li>
-                            </ul>
+                    <div className="hp-bd-steps">
+                        <div className="hp-bd-step-item">
+                            <span className="hp-bd-step-num">1</span>
+                            <div className="hp-bd-step-body">
+                                <strong>Share your unique link</strong>
+                                <p>Send <code>{prodRefLink}</code> directly to founders and hiring managers before they create a project account.</p>
+                            </div>
+                        </div>
+                        <div className="hp-bd-step-item">
+                            <span className="hp-bd-step-num">2</span>
+                            <div className="hp-bd-step-body">
+                                <strong>Project verifies its account</strong>
+                                <p>Verification unlocks a gold badge &amp; unlimited job posts ($19 base) and triggers your {config.TOKEN_UPFRONT_AMOUNT} HPLUG (up to {config.TOKEN_UPFRONT_HOLD_DAYS} days for approval &amp; disbursement) + {config.VERIFICATION_FEE_PCT}% USD reward.</p>
+                            </div>
+                        </div>
+                        <div className="hp-bd-step-item">
+                            <span className="hp-bd-step-num">3</span>
+                            <div className="hp-bd-step-body">
+                                <strong>Earn ongoing service commissions</strong>
+                                <p>Receive {config.SERVICE_SPEND_PCT}% USD on platform spend for {config.SERVICE_SPEND_WINDOW_MONTHS} months, plus {config.TOKEN_AFTER_SPEND_AMOUNT} HPLUG once cumulative spend reaches ${(config.SPEND_THRESHOLD_CENTS / 100).toFixed(0)}.</p>
+                            </div>
                         </div>
                     </div>
                 </Card>
@@ -287,13 +298,13 @@ const BdDashboard = () => {
 
                                         return (
                                             <tr key={proj.id} className={isSelected ? 'is-selected' : ''}>
-                                                <td><strong>{proj.full_name || `@${proj.username}`}</strong></td>
-                                                <td>{proj.referred_at ? new Date(proj.referred_at).toLocaleDateString() : '—'}</td>
-                                                <td><Badge variant={stage.variant}>{stage.label}</Badge></td>
-                                                <td>${(verifPaidCents / 100).toFixed(2)}</td>
-                                                <td>${(spendCents / 100).toFixed(2)}</td>
-                                                <td>{getWindowEndDate(proj.first_confirmed_payment_at, config.SERVICE_SPEND_WINDOW_MONTHS)}</td>
-                                                <td>
+                                                <td data-label="Project"><strong>{proj.full_name || `@${proj.username}`}</strong></td>
+                                                <td data-label="Signup Date">{proj.referred_at ? new Date(proj.referred_at).toLocaleDateString() : '—'}</td>
+                                                <td data-label="Stage"><Badge variant={stage.variant}>{stage.label}</Badge></td>
+                                                <td data-label="Fee Paid">${(verifPaidCents / 100).toFixed(2)}</td>
+                                                <td data-label="Spend to Date">${(spendCents / 100).toFixed(2)}</td>
+                                                <td data-label="Window End">{getWindowEndDate(proj.first_confirmed_payment_at, config.SERVICE_SPEND_WINDOW_MONTHS)}</td>
+                                                <td data-label="Actions">
                                                     <Button
                                                         type="button"
                                                         variant={isSelected ? 'primary' : 'outline'}
@@ -338,20 +349,20 @@ const BdDashboard = () => {
                                         <tbody>
                                             {selectedProjectLedger.map((entry) => (
                                                 <tr key={entry.id}>
-                                                    <td>{LEDGER_TYPE_LABEL[entry.type] || entry.type}</td>
-                                                    <td><strong>{formatCommissionAmount(entry.amount, entry.currency)}</strong></td>
-                                                    <td>
+                                                    <td data-label="Type">{LEDGER_TYPE_LABEL[entry.type] || entry.type}</td>
+                                                    <td data-label="Amount"><strong>{formatCommissionAmount(entry.amount, entry.currency)}</strong></td>
+                                                    <td data-label="Status">
                                                         <Badge variant={LEDGER_STATUS_VARIANT[entry.status] || 'default'}>
                                                             {entry.status}
                                                         </Badge>
                                                     </td>
-                                                    <td>{new Date(entry.created_at).toLocaleDateString()}</td>
-                                                    <td>
+                                                    <td data-label="Created">{new Date(entry.created_at).toLocaleDateString()}</td>
+                                                    <td data-label="Approval & Disbursement">
                                                         {entry.hold_until
                                                             ? `Up to ${new Date(entry.hold_until).toLocaleDateString()}`
                                                             : '—'}
                                                     </td>
-                                                    <td>
+                                                    <td data-label="Paid / Note">
                                                         {entry.paid_at ? (
                                                             <div style={{ fontSize: 'var(--text-xs)' }}>
                                                                 <div>{new Date(entry.paid_at).toLocaleDateString()}</div>
@@ -461,28 +472,60 @@ const BdDashboard = () => {
                     font-size: 11px;
                     color: var(--color-text-subtle);
                 }
-                .hp-bd-empty {
+                .hp-bd-steps {
                     display: flex;
-                    gap: var(--space-4);
+                    flex-direction: column;
+                    gap: var(--space-3);
+                }
+                .hp-bd-step-item {
+                    display: flex;
                     align-items: flex-start;
+                    gap: var(--space-3);
                     padding: var(--space-3);
                     border-radius: var(--radius);
                     background: var(--color-surface-elevated);
                     border: 1px solid var(--color-border);
                 }
-                .hp-bd-empty-ic {
+                .hp-bd-step-num {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 50%;
+                    background: var(--color-primary-soft);
+                    border: 1px solid var(--color-primary-border);
                     color: var(--color-primary);
-                    font-size: 1.25rem;
+                    font-size: var(--text-xs);
+                    font-weight: 700;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
                     flex-shrink: 0;
                     margin-top: 2px;
                 }
-                .hp-bd-empty ul {
-                    margin: 8px 0 0 18px;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 6px;
+                .hp-bd-step-body {
+                    min-width: 0;
+                    flex: 1;
+                }
+                .hp-bd-step-body strong {
+                    display: block;
                     font-size: var(--text-sm);
+                    color: var(--color-text);
+                    margin-bottom: 4px;
+                }
+                .hp-bd-step-body p {
+                    margin: 0;
+                    font-size: var(--text-xs);
                     color: var(--color-text-muted);
+                    line-height: 1.5;
+                }
+                .hp-bd-step-body code {
+                    display: inline-block;
+                    word-break: break-all;
+                    font-size: 11px;
+                    padding: 2px 6px;
+                    border-radius: var(--radius-sm);
+                    background: var(--color-surface);
+                    border: 1px solid var(--color-border);
+                    color: var(--color-primary);
                 }
                 .hp-bd-table-wrap {
                     overflow-x: auto;
@@ -505,6 +548,74 @@ const BdDashboard = () => {
                 }
                 .hp-bd-table tr.is-selected {
                     background: var(--color-primary-soft);
+                }
+                @media (max-width: 768px) {
+                    .hp-bd-stats-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        gap: var(--space-3);
+                    }
+                    .hp-bd-stats-grid > :nth-child(3) {
+                        grid-column: 1 / -1;
+                    }
+                    .hp-bd-stat strong {
+                        font-size: var(--text-lg);
+                    }
+                    .hp-bd-copy-row {
+                        flex-direction: column;
+                        align-items: stretch;
+                    }
+                    .hp-bd-copy-row input,
+                    .hp-bd-copy-row code {
+                        width: 100%;
+                        min-width: 0;
+                        font-size: 16px;
+                    }
+                    .hp-bd-copy-row code {
+                        font-size: var(--text-xs);
+                    }
+                    .hp-bd-table thead {
+                        display: none;
+                    }
+                    .hp-bd-table,
+                    .hp-bd-table tbody,
+                    .hp-bd-table tr,
+                    .hp-bd-table td {
+                        display: block;
+                        width: 100%;
+                    }
+                    .hp-bd-table tr {
+                        border: 1px solid var(--color-border);
+                        border-radius: var(--radius);
+                        padding: var(--space-3);
+                        margin-bottom: var(--space-3);
+                        background: var(--color-surface-elevated);
+                    }
+                    .hp-bd-table td {
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        gap: var(--space-3);
+                        padding: 6px 0;
+                        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+                        text-align: right;
+                    }
+                    .hp-bd-table td:last-child {
+                        border-bottom: none;
+                        padding-top: 10px;
+                    }
+                    .hp-bd-table td::before {
+                        content: attr(data-label);
+                        font-size: var(--text-xs);
+                        font-weight: 600;
+                        color: var(--color-text-subtle);
+                        text-align: left;
+                        flex-shrink: 0;
+                    }
+                }
+                @media (max-width: 480px) {
+                    .hp-bd-stats-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
                 }
             `}</style>
         </div>

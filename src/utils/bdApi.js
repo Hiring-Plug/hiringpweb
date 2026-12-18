@@ -71,6 +71,23 @@ export function adminWaiveVerificationPayment(email) {
     return invokeBdFn({ action: 'admin_waive_verification_payment', email });
 }
 
+export function getAccountProfiles() {
+    return invokeBdFn({ action: 'get_account_profiles' });
+}
+
+export function switchActiveProfile(targetProfile) {
+    return invokeBdFn({ action: 'switch_active_profile', targetProfile });
+}
+
+export function completeBdSetup({ displayName, walletAddress, termsAccepted }) {
+    return invokeBdFn({
+        action: 'complete_bd_setup',
+        displayName,
+        walletAddress,
+        termsAccepted,
+    });
+}
+
 export function adminRecordServicePayment({ projectId, amountCents, description, txHash }) {
     return invokeBdFn({
         action: 'admin_record_service_payment',

@@ -10,6 +10,8 @@ import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useToast } from '../context/useToast';
 import { hasMissingWizardSteps } from '../utils/profileCompletion';
 import { getPendingApply } from '../utils/pendingApply';
+import { getAccountProfiles, switchActiveProfile } from '../utils/bdApi';
+import { FaUser, FaUserTie } from 'react-icons/fa';
 
 const Login = () => {
     const { signIn, requestLoginOtp, verifyLoginOtp, requestWalletNonce, signInWithWallet } = useAuth();
@@ -34,6 +36,8 @@ const Login = () => {
     const [lockoutSeconds, setLockoutSeconds] = useState(0);
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [chooserState, setChooserState] = useState(null); // { userObj, profile, remember }
+    const [rememberChoice, setRememberChoice] = useState(false);
     const verifyingRef = useRef(false);
 
     // Web3 Hooks
@@ -92,32 +96,22 @@ const Login = () => {
         return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`;
     };
 
-    const navigateAfterLogin = useCallback(async (userObj) => {
-        if (!userObj?.id || !supabase) {
-            navigate('/app/dashboard');
+    const completeRouteForProfile = useCallback((userObj, profile, chosenRole) => {
+        try {
+            sessionStorage.removeItem('hp_choosing_profile');
+        } catch {
+            // Ignore
+        }
+        const completed =
+            userObj?.user_metadata?.onboarding_completed === true ||
+            profile?.custom_metrics?.onboarding?.completed === true;
+
+        if (chosenRole !== 'bd' && !completed && hasMissingWizardSteps(profile, chosenRole)) {
+            navigate('/onboarding');
             return;
         }
-        try {
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('*')
-                .eq('id', userObj.id)
-                .maybeSingle();
-
-            const role = userObj.user_metadata?.role || profile?.role || 'talent';
-            const completed =
-                userObj.user_metadata?.onboarding_completed === true ||
-                profile?.custom_metrics?.onboarding?.completed === true;
-
-            if (!completed && hasMissingWizardSteps(profile, role)) {
-                navigate('/onboarding');
-                return;
-            }
-        } catch (err) {
-            console.warn('Post-login profile check error:', err);
-        }
         const pending = getPendingApply();
-        if (pending?.returnTo) {
+        if (pending?.returnTo && chosenRole === 'talent') {
             navigate(pending.returnTo);
             return;
         }
@@ -127,6 +121,70 @@ const Login = () => {
         }
         navigate('/app/dashboard');
     }, [navigate, nextParam]);
+
+    const handleChooseProfile = async (chosenRole) => {
+        if (!chooserState?.userObj) return;
+        setLoading(true);
+        try {
+            await switchActiveProfile(chosenRole);
+            if (rememberChoice) {
+                try {
+                    localStorage.setItem(`hp_preferred_profile_${chooserState.userObj.id}`, chosenRole);
+                } catch {
+                    // Ignore storage error
+                }
+            }
+            window.dispatchEvent(new CustomEvent('hp-profile-updated'));
+            completeRouteForProfile(chooserState.userObj, chooserState.profile, chosenRole);
+        } catch (err) {
+            setError(err.message || 'Could not switch profile.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const navigateAfterLogin = useCallback(async (userObj) => {
+        if (!userObj?.id || !supabase) {
+            navigate('/app/dashboard');
+            return;
+        }
+        let profile = null;
+        try {
+            const [{ data: prof }, acct] = await Promise.all([
+                supabase
+                    .from('profiles')
+                    .select('*')
+                    .eq('id', userObj.id)
+                    .maybeSingle(),
+                getAccountProfiles().catch(() => null),
+            ]);
+            profile = prof;
+
+            const hasBoth = Boolean(acct?.has_talent && acct?.has_bd);
+            if (hasBoth) {
+                let remembered = '';
+                try {
+                    remembered = localStorage.getItem(`hp_preferred_profile_${userObj.id}`) || '';
+                } catch {
+                    remembered = '';
+                }
+                if (remembered === 'talent' || remembered === 'bd') {
+                    await switchActiveProfile(remembered).catch(() => {});
+                    completeRouteForProfile(userObj, profile, remembered);
+                    return;
+                }
+                setChooserState({ userObj, profile });
+                return;
+            }
+
+            const singleRole = acct?.active_profile || profile?.active_profile || profile?.role || userObj.user_metadata?.role || 'talent';
+            completeRouteForProfile(userObj, profile, singleRole);
+            return;
+        } catch (err) {
+            console.warn('Post-login profile check error:', err);
+        }
+        completeRouteForProfile(userObj, profile, userObj.user_metadata?.role || 'talent');
+    }, [navigate, completeRouteForProfile]);
 
     // Email Login Submit (6-digit code or password)
     const handleEmailSubmit = async (e) => {
@@ -145,6 +203,7 @@ const Login = () => {
                 setResendCooldown(60);
                 showToast('Login code sent! Check your email.', 'success');
             } else {
+                try { sessionStorage.setItem('hp_choosing_profile', '1'); } catch { /* ignore */ }
                 const { data, error: signInError } = await signIn(normalizedEmail, password);
                 if (signInError) throw signInError;
                 await navigateAfterLogin(data?.user);
@@ -179,6 +238,7 @@ const Login = () => {
         setErrorState(null);
         setLoading(true);
         try {
+            try { sessionStorage.setItem('hp_choosing_profile', '1'); } catch { /* ignore */ }
             const res = await verifyLoginOtp(email.trim().toLowerCase(), cleanCode);
             showToast('Signed in successfully!', 'success');
             const { data: { user: currentUser } } = await supabase.auth.getUser();
@@ -228,6 +288,7 @@ const Login = () => {
         setLoading(true);
         setError(null);
         try {
+            try { sessionStorage.setItem('hp_choosing_profile', '1'); } catch { /* ignore */ }
             const { nonce, issued_at: issuedAt } = await requestWalletNonce(address);
             const domain = window.location.host;
             const message = `Sign in to Hiring Plug with your wallet\n\nDomain: ${domain}\nAddress: ${address}\nStatement: I am authenticating with my Hiring Plug account.\n\nNonce: ${nonce}\nIssued At: ${issuedAt}`;
@@ -298,16 +359,113 @@ const Login = () => {
                     </Link>
 
                     <div className="header-text">
-                        <p>{authMethod === 'email' ? 'Please Enter your Account details' : 'Log in to your Account'}</p>
+                        <p>
+                            {chooserState
+                                ? 'Choose how you want to continue'
+                                : authMethod === 'email'
+                                    ? 'Please Enter your Account details'
+                                    : 'Log in to your Account'}
+                        </p>
                     </div>
 
-                    {isApplyGate && (
+                    {isApplyGate && !chooserState && (
                         <div style={{ background: 'rgba(237, 80, 0, 0.14)', border: '1px solid rgba(237, 80, 0, 0.45)', color: '#fff', padding: '10px 12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.85rem', fontWeight: 500 }}>
                             Sign in to apply for this job
                         </div>
                     )}
 
                     {error && <div className="error-msg">{error}</div>}
+
+                    {chooserState ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <h2 style={{ margin: '0 0 4px', fontSize: '1.35rem', color: '#fff' }}>Continue as</h2>
+                            <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleChooseProfile('talent')}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: '14px',
+                                    padding: '16px',
+                                    borderRadius: '10px',
+                                    border: '1px solid rgba(255,255,255,0.18)',
+                                    background: 'rgba(255,255,255,0.04)',
+                                    color: '#fff',
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                <span style={{
+                                    width: '40px',
+                                    height: '40px',
+                                    borderRadius: '8px',
+                                    background: 'rgba(237, 80, 0, 0.16)',
+                                    color: '#ED5000',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                }}>
+                                    <FaUser />
+                                </span>
+                                <div>
+                                    <strong style={{ display: 'block', fontSize: '1rem', marginBottom: '4px' }}>Talent</strong>
+                                    <span style={{ fontSize: '0.82rem', color: '#bbb' }}>
+                                        Browse Web3 roles, manage your CV &amp; skills, and track job applications.
+                                    </span>
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleChooseProfile('bd')}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: '14px',
+                                    padding: '16px',
+                                    borderRadius: '10px',
+                                    border: '1px solid rgba(237, 80, 0, 0.45)',
+                                    background: 'rgba(237, 80, 0, 0.08)',
+                                    color: '#fff',
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                <span style={{
+                                    width: '40px',
+                                    height: '40px',
+                                    borderRadius: '8px',
+                                    background: '#ED5000',
+                                    color: '#fff',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                }}>
+                                    <FaUserTie />
+                                </span>
+                                <div>
+                                    <strong style={{ display: 'block', fontSize: '1rem', marginBottom: '4px' }}>BD Partner</strong>
+                                    <span style={{ fontSize: '0.82rem', color: '#bbb' }}>
+                                        Share your referral link, track referred projects, and manage HPLUG &amp; USD payouts.
+                                    </span>
+                                </div>
+                            </button>
+
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', color: '#ccc', cursor: 'pointer', marginTop: '4px' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={rememberChoice}
+                                    onChange={(e) => setRememberChoice(e.target.checked)}
+                                />
+                                <span>Remember my choice on this device</span>
+                            </label>
+                        </div>
+                    ) : (
+                    <>
 
                     {/* METHOD SELECTION SCREEN */}
                     {!authMethod && (
@@ -471,6 +629,8 @@ const Login = () => {
                                 </div>
                             )}
                         </div>
+                    )}
+                    </>
                     )}
                 </div>
             </div>

@@ -39,11 +39,15 @@ const STATUS_BADGE_VARIANT = {
 const Dashboard = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
-    const role = user?.user_metadata?.role === 'project'
-        ? 'project'
-        : user?.user_metadata?.role === 'bd'
-            ? 'bd'
-            : 'talent';
+    const [activeProfile, setActiveProfile] = useState(
+        user?.user_metadata?.active_profile ||
+        (user?.user_metadata?.role === 'project'
+            ? 'project'
+            : user?.user_metadata?.role === 'bd'
+                ? 'bd'
+                : 'talent'),
+    );
+    const role = activeProfile;
     const isProject = role === 'project';
     const isBd = role === 'bd';
 
@@ -69,6 +73,10 @@ const Dashboard = () => {
                 .select('*')
                 .eq('id', user.id)
                 .maybeSingle();
+
+            if (profile?.active_profile && profile.active_profile !== activeProfile) {
+                setActiveProfile(profile.active_profile);
+            }
 
             const views = profile?.views_count || 0;
             const completion = calculateProfileCompletion(profile, role);
@@ -161,6 +169,9 @@ const Dashboard = () => {
 
     useEffect(() => {
         fetchDashboardData();
+        const onProfileUpdated = () => fetchDashboardData();
+        window.addEventListener('hp-profile-updated', onProfileUpdated);
+        return () => window.removeEventListener('hp-profile-updated', onProfileUpdated);
     }, [fetchDashboardData]);
 
     const keyActions = isProject

@@ -69,11 +69,11 @@ const Footer = () => {
                     <div className="footer-col">
                         <h4>Legal</h4>
                         <ul>
-                            <li><a href="/">Terms</a></li>
-                            <li><a href="/">Privacy</a></li>
-                            <li><a href="/">Cookies</a></li>
-                            <li><a href="/">Disclaimer</a></li>
-                            <li><a href="/">Compliance</a></li>
+                            <li><Link to="/terms">Terms</Link></li>
+                            <li><Link to="/privacy">Privacy</Link></li>
+                            <li><Link to="/privacy">Cookies</Link></li>
+                            <li><Link to="/terms">Disclaimer</Link></li>
+                            <li><Link to="/terms">Compliance</Link></li>
                         </ul>
                     </div>
                     <div className="footer-col">
@@ -89,7 +89,7 @@ const Footer = () => {
                     <div className="footer-col">
                         <h4>Connect</h4>
                         <ul>
-                            <li><Link to="/signup?role=bd">Become a BD</Link></li>
+                            <li><Link to="/bd/signup">Become a BD</Link></li>
                             <li><a href="/">Partner programme</a></li>
                             <li><a href="mailto:support@hiringplug.xyz">Become a contributor</a></li>
                             <li><a href="/">Refer a friend</a></li>
@@ -104,9 +104,9 @@ const Footer = () => {
                 <div className="footer-container bottom-flex">
                     <p>&copy; {new Date().getFullYear()} Hiring Plug. All rights reserved.</p>
                     <div className="legal-links">
-                        <a href="/">Privacy policy</a>
-                        <a href="/">Terms of service</a>
-                        <a href="/">Cookie settings</a>
+                        <Link to="/privacy">Privacy policy</Link>
+                        <Link to="/terms">Terms of service</Link>
+                        <Link to="/privacy">Cookie settings</Link>
                     </div>
                     <div className="social-icons">
                         <a href="https://x.com/hiring_plug" target="_blank" rel="noreferrer" title="Twitter"><FaTwitter /></a>

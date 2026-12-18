@@ -86,11 +86,15 @@ const Profile = () => {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
 
-    const role = user?.user_metadata?.role === 'project'
-        ? 'project'
-        : user?.user_metadata?.role === 'bd'
-            ? 'bd'
-            : 'talent';
+    const [activeProfile, setActiveProfile] = useState(
+        user?.user_metadata?.active_profile ||
+        (user?.user_metadata?.role === 'project'
+            ? 'project'
+            : user?.user_metadata?.role === 'bd'
+                ? 'bd'
+                : 'talent'),
+    );
+    const role = activeProfile;
     const isProject = role === 'project';
     const isBd = role === 'bd';
 
@@ -152,6 +156,10 @@ const Profile = () => {
 
             setFollowCounts({ followers: followersCount || 0, following: followingCount || 0 });
 
+            if (profileRow?.active_profile && profileRow.active_profile !== activeProfile) {
+                setActiveProfile(profileRow.active_profile);
+            }
+
             const parsedSkills = Array.isArray(profileRow?.skills)
                 ? profileRow.skills
                 : typeof profileRow?.skills === 'string'
@@ -212,6 +220,9 @@ const Profile = () => {
 
     useEffect(() => {
         fetchProfileData();
+        const onProfileUpdated = () => fetchProfileData();
+        window.addEventListener('hp-profile-updated', onProfileUpdated);
+        return () => window.removeEventListener('hp-profile-updated', onProfileUpdated);
     }, [fetchProfileData]);
 
     const saveProfileUpdates = async (sectionName, dbPatch, nextLocalState, metaPatch = null) => {
@@ -1783,6 +1794,31 @@ const Profile = () => {
                 }
                 @media (max-width: 640px) {
                     .hp-inline-grid { grid-template-columns: 1fr; }
+                    .hp-profile-header-card {
+                        padding: var(--space-4);
+                        gap: var(--space-4);
+                    }
+                    .hp-avatar-box {
+                        width: 64px;
+                        height: 64px;
+                    }
+                    .hp-name-row h1 {
+                        font-size: var(--text-xl);
+                    }
+                    .hp-header-right {
+                        min-width: 0;
+                    }
+                    .hp-header-btns {
+                        width: 100%;
+                    }
+                    .hp-header-btns > button {
+                        flex: 1;
+                    }
+                    .hp-field input,
+                    .hp-field textarea,
+                    .hp-skill-add-row input {
+                        font-size: 16px;
+                    }
                 }
             `}</style>
         </div>

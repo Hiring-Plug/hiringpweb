@@ -104,11 +104,19 @@ export const AuthProvider = ({ children }) => {
         });
     };
 
-    const verifySignupOtp = async (email, code) => {
+    const requestBdSignupOtp = async (email) => {
+        return invokeSignupOtp({
+            action: 'bd_send',
+            email,
+        });
+    };
+
+    const verifySignupOtp = async (email, code, intent = '') => {
         const data = await invokeSignupOtp({
             action: 'verify',
             email,
             code,
+            intent,
         });
 
         if (data?.action_link) {
@@ -201,6 +209,7 @@ export const AuthProvider = ({ children }) => {
         loading,
         signUp,
         requestSignupOtp,
+        requestBdSignupOtp,
         resendSignupOtp,
         verifySignupOtp,
         requestLoginOtp,

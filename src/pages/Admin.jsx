@@ -51,7 +51,13 @@ const Admin = () => {
         .map(email => email.trim())
         .filter(Boolean);
 
-    const isAuthorized = user && adminEmails.length > 0 && adminEmails.includes(user.email?.toLowerCase());
+    const isBdUser = user?.user_metadata?.role === 'bd';
+    const isAuthorized = Boolean(
+        user &&
+        !isBdUser &&
+        adminEmails.length > 0 &&
+        adminEmails.includes(user.email?.toLowerCase()),
+    );
 
     const fetchJobs = useCallback(async () => {
         if (!supabase) return;

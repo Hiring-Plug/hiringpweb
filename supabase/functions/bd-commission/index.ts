@@ -231,24 +231,201 @@ serve(async (req) => {
     const body = await req.json();
     const action = typeof body?.action === 'string' ? body.action : '';
 
-    // --- BD SELF-SERVICE ACTIONS ---
-    if (action === 'bd_get_dashboard' || action === 'bd_update_wallet') {
-      const { data: bdProfile, error: profErr } = await supabaseAdmin
+    // --- ACCOUNT PROFILE DISCOVERY, SWITCHER & BD SETUP ---
+    if (action === 'get_account_profiles') {
+      const [{ data: prof }, { data: bdRow }] = await Promise.all([
+        supabaseAdmin
+          .from('profiles')
+          .select('id, role, account_type, active_profile, username, full_name, bd_referral_code, bd_wallet_address')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('*')
+          .eq('user_id', user.id)
+          .maybeSingle(),
+      ]);
+
+      const accountType = prof?.account_type || prof?.role || user.user_metadata?.role || 'talent';
+      const hasProject = accountType === 'project';
+      const hasTalent = !hasProject && accountType === 'talent';
+      const hasBd = !hasProject && Boolean(bdRow || accountType === 'bd');
+      const activeProfile = hasProject
+        ? 'project'
+        : (prof?.active_profile || (hasBd && !hasTalent ? 'bd' : 'talent'));
+
+      return jsonResponse({
+        account_type: accountType,
+        active_profile: activeProfile,
+        has_talent: hasTalent,
+        has_bd: hasBd,
+        has_project: hasProject,
+        bd_profile: bdRow || null,
+      }, 200, corsHeaders);
+    }
+
+    if (action === 'switch_active_profile') {
+      const target = body?.targetProfile === 'bd' ? 'bd' : body?.targetProfile === 'talent' ? 'talent' : '';
+      if (!target) {
+        return jsonResponse({ error: 'Invalid target profile.' }, 400, corsHeaders);
+      }
+
+      const [{ data: prof }, { data: bdRow }] = await Promise.all([
+        supabaseAdmin
+          .from('profiles')
+          .select('id, role, account_type, active_profile')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('id, status')
+          .eq('user_id', user.id)
+          .maybeSingle(),
+      ]);
+
+      const accountType = prof?.account_type || prof?.role || user.user_metadata?.role || 'talent';
+      if (accountType === 'project') {
+        return jsonResponse({ error: 'Project accounts cannot switch profiles.' }, 403, corsHeaders);
+      }
+
+      if (target === 'bd' && !bdRow && accountType !== 'bd') {
+        return jsonResponse({ error: 'No BD profile is linked to this account.' }, 403, corsHeaders);
+      }
+      if (target === 'talent' && accountType !== 'talent') {
+        return jsonResponse({ error: 'This BD-only account does not have a Talent profile.' }, 403, corsHeaders);
+      }
+
+      const { error: upErr } = await supabaseAdmin
         .from('profiles')
-        .select('id, role, username, bd_referral_code, bd_wallet_address')
+        .update({ active_profile: target })
+        .eq('id', user.id);
+      if (upErr) throw upErr;
+
+      await supabaseAdmin.auth.admin.updateUserById(user.id, {
+        user_metadata: {
+          ...user.user_metadata,
+          active_profile: target,
+        },
+      });
+
+      return jsonResponse({ active_profile: target }, 200, corsHeaders);
+    }
+
+    if (action === 'complete_bd_setup') {
+      const displayName = typeof body?.displayName === 'string' ? body.displayName.trim() : '';
+      const walletAddress = typeof body?.walletAddress === 'string' ? body.walletAddress.trim() : '';
+      const termsAccepted = Boolean(body?.termsAccepted);
+
+      if (!displayName || displayName.length < 2) {
+        return jsonResponse({ error: 'Please enter your name or partner display name.' }, 400, corsHeaders);
+      }
+      if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+        return jsonResponse({ error: 'Please enter a valid 0x BSC wallet address.' }, 400, corsHeaders);
+      }
+      if (!termsAccepted) {
+        return jsonResponse({ error: 'You must accept the BD partner terms to continue.' }, 400, corsHeaders);
+      }
+
+      const { data: prof } = await supabaseAdmin
+        .from('profiles')
+        .select('id, role, account_type, bd_referral_code')
         .eq('id', user.id)
         .maybeSingle();
 
-      if (profErr) throw profErr;
-
-      const isBd = user.user_metadata?.role === 'bd' || bdProfile?.role === 'bd';
-      if (!isBd) {
-        return jsonResponse({ error: 'Only BD accounts can access BD tools.' }, 403, corsHeaders);
+      const accountType = prof?.account_type || prof?.role || user.user_metadata?.role;
+      if (accountType === 'project') {
+        return jsonResponse(
+          { error: 'This email is registered as a project. Please use a different email for a BD profile.' },
+          403,
+          corsHeaders,
+        );
       }
 
-      let referralCode = bdProfile?.bd_referral_code || '';
+      const { data: existingBd } = await supabaseAdmin
+        .from('bd_profiles')
+        .select('*')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      const nowIso = new Date().toISOString();
+      const referralCode = existingBd?.referral_code || prof?.bd_referral_code || generateReferralCode();
+
+      const { data: savedBd, error: bdErr } = await supabaseAdmin
+        .from('bd_profiles')
+        .upsert({
+          user_id: user.id,
+          display_name: displayName,
+          referral_code: referralCode,
+          wallet_address: walletAddress,
+          status: 'active',
+          terms_accepted_at: existingBd?.terms_accepted_at || nowIso,
+          updated_at: nowIso,
+        }, { onConflict: 'user_id' })
+        .select('*')
+        .single();
+
+      if (bdErr) throw bdErr;
+
+      await supabaseAdmin
+        .from('profiles')
+        .update({
+          active_profile: 'bd',
+          bd_referral_code: referralCode,
+          bd_wallet_address: walletAddress,
+        })
+        .eq('id', user.id);
+
+      await supabaseAdmin.auth.admin.updateUserById(user.id, {
+        user_metadata: {
+          ...user.user_metadata,
+          active_profile: 'bd',
+          onboarding_completed: true,
+        },
+      });
+
+      return jsonResponse({ bd_profile: savedBd, active_profile: 'bd' }, 200, corsHeaders);
+    }
+
+    // --- BD SELF-SERVICE ACTIONS ---
+    if (action === 'bd_get_dashboard' || action === 'bd_update_wallet') {
+      const [{ data: baseProfile, error: profErr }, { data: bdRow }] = await Promise.all([
+        supabaseAdmin
+          .from('profiles')
+          .select('id, role, account_type, active_profile, username, bd_referral_code, bd_wallet_address')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('*')
+          .eq('user_id', user.id)
+          .maybeSingle(),
+      ]);
+
+      if (profErr) throw profErr;
+
+      const accountType = baseProfile?.account_type || baseProfile?.role || user.user_metadata?.role;
+      const activeProfile = baseProfile?.active_profile || accountType;
+      const hasBd = accountType !== 'project' && Boolean(bdRow || accountType === 'bd');
+
+      if (!hasBd || activeProfile !== 'bd') {
+        return jsonResponse(
+          { error: 'BD access requires an active BD profile.' },
+          403,
+          corsHeaders,
+        );
+      }
+
+      let referralCode = bdRow?.referral_code || baseProfile?.bd_referral_code || '';
       if (!referralCode) {
         referralCode = generateReferralCode();
+        await supabaseAdmin
+          .from('bd_profiles')
+          .upsert({
+            user_id: user.id,
+            referral_code: referralCode,
+            wallet_address: baseProfile?.bd_wallet_address || null,
+            status: 'active',
+          }, { onConflict: 'user_id' });
         await supabaseAdmin
           .from('profiles')
           .update({ bd_referral_code: referralCode })
@@ -260,11 +437,18 @@ serve(async (req) => {
         if (wallet && !/^0x[a-fA-F0-9]{40}$/.test(wallet)) {
           return jsonResponse({ error: 'Enter a valid EVM/BSC wallet address (0x...).' }, 400, corsHeaders);
         }
-        const { error: upErr } = await supabaseAdmin
-          .from('profiles')
-          .update({ bd_wallet_address: wallet || null })
-          .eq('id', user.id);
-        if (upErr) throw upErr;
+        const [{ error: upBdErr }, { error: upProfErr }] = await Promise.all([
+          supabaseAdmin
+            .from('bd_profiles')
+            .update({ wallet_address: wallet || null, updated_at: new Date().toISOString() })
+            .eq('user_id', user.id),
+          supabaseAdmin
+            .from('profiles')
+            .update({ bd_wallet_address: wallet || null })
+            .eq('id', user.id),
+        ]);
+        if (upBdErr) throw upBdErr;
+        if (upProfErr) throw upProfErr;
       }
 
       const [{ data: updatedProfile }, { data: referredProjects }, { data: ledger }, liveSettings] = await Promise.all([

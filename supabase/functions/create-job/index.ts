@@ -161,7 +161,7 @@ serve(async (req) => {
     const [{ data: profile }, { data: verification }] = await Promise.all([
       supabaseAdmin
         .from('profiles')
-        .select('id, role, total_jobs_posted')
+        .select('id, role, account_type, active_profile, total_jobs_posted')
         .eq('id', user.id)
         .maybeSingle(),
       supabaseAdmin
@@ -177,7 +177,12 @@ serve(async (req) => {
       .map((s) => s.trim())
       .filter(Boolean);
     const isAdmin = Boolean(user.email && adminEmails.includes(user.email.toLowerCase()));
-    const isProject = user.user_metadata?.role === 'project' || profile?.role === 'project';
+    const activeProfile =
+      profile?.active_profile ||
+      profile?.account_type ||
+      profile?.role ||
+      user.user_metadata?.role;
+    const isProject = activeProfile === 'project';
     if (!isProject && !isAdmin) {
       return jsonResponse({ error: 'Only project or admin accounts can post jobs.' }, 403, corsHeaders);
     }

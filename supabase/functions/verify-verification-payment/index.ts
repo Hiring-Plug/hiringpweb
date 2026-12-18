@@ -283,12 +283,16 @@ serve(async (req) => {
     // 2. Own-project check
     const { data: profile } = await supabaseAdmin
       .from('profiles')
-      .select('id, role')
+      .select('id, role, account_type, active_profile')
       .eq('id', user.id)
       .maybeSingle();
 
-    const isProject = user.user_metadata?.role === 'project' || profile?.role === 'project';
-    if (!isProject) {
+    const activeProfile =
+      profile?.active_profile ||
+      profile?.account_type ||
+      profile?.role ||
+      user.user_metadata?.role;
+    if (activeProfile !== 'project') {
       return jsonResponse({ error: 'Only project accounts can submit verification payments.' }, 403, corsHeaders);
     }
 

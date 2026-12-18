@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { supabase } from '../supabaseClient';
 import { calculateProfileCompletion } from '../utils/profileCompletion';
+import { getAccountProfiles, switchActiveProfile } from '../utils/bdApi';
 import {
     FaHome,
     FaBriefcase,
@@ -19,6 +20,7 @@ import {
     FaChevronLeft,
     FaChevronRight,
     FaChevronDown,
+    FaExchangeAlt,
     FaShieldAlt,
 } from 'react-icons/fa';
 import NotificationBell from './NotificationBell';
@@ -34,21 +36,19 @@ const DashboardLayout = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [isAvatarMenuOpen, setIsAvatarMenuOpen] = useState(false);
     const [profileData, setProfileData] = useState(null);
-    const [pendingReviewCount, setPendingReviewCount] = useState(0);
+    const [accountProfiles, setAccountProfiles] = useState(null);
+    const [switchingProfile, setSwitchingProfile] = useState(false);
 
     const avatarMenuRef = useRef(null);
-    const role = user?.user_metadata?.role === 'project'
-        ? 'project'
-        : user?.user_metadata?.role === 'bd'
-            ? 'bd'
-            : 'talent';
-
-    const adminEmails = (import.meta.env.VITE_ADMIN_EMAILS || '')
-        .toLowerCase()
-        .split(',')
-        .map((e) => e.trim())
-        .filter(Boolean);
-    const isAdmin = Boolean(user?.email && adminEmails.includes(user.email.toLowerCase()));
+    const role = accountProfiles?.active_profile ||
+        profileData?.active_profile ||
+        user?.user_metadata?.active_profile ||
+        (user?.user_metadata?.role === 'project'
+            ? 'project'
+            : user?.user_metadata?.role === 'bd'
+                ? 'bd'
+                : 'talent');
+    const canSwitchProfile = Boolean(accountProfiles?.has_talent && accountProfiles?.has_bd && !accountProfiles?.has_project);
 
     // Fetch profile for sidebar completion card & avatar
     useEffect(() => {
@@ -56,19 +56,17 @@ const DashboardLayout = () => {
         let cancelled = false;
         const fetchProfile = async () => {
             try {
-                const { data } = await supabase
-                    .from('profiles')
-                    .select('*')
-                    .eq('id', user.id)
-                    .maybeSingle();
-                if (!cancelled) setProfileData(data || null);
-
-                if (isAdmin) {
-                    const { count } = await supabase
-                        .from('project_verifications')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('status', 'pending_review');
-                    if (!cancelled) setPendingReviewCount(count || 0);
+                const [{ data }, acct] = await Promise.all([
+                    supabase
+                        .from('profiles')
+                        .select('*')
+                        .eq('id', user.id)
+                        .maybeSingle(),
+                    getAccountProfiles().catch(() => null),
+                ]);
+                if (!cancelled) {
+                    setProfileData(data || null);
+                    if (acct) setAccountProfiles(acct);
                 }
             } catch {
                 // Non-blocking
@@ -83,7 +81,7 @@ const DashboardLayout = () => {
             cancelled = true;
             window.removeEventListener('hp-profile-updated', handleProfileUpdated);
         };
-    }, [user?.id, location.pathname, isAdmin]);
+    }, [user?.id, location.pathname]);
 
     // Online presence & last_seen_at heartbeat for offline message email notifications
     useEffect(() => {
@@ -129,6 +127,23 @@ const DashboardLayout = () => {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
+    const handleSwitchProfile = async () => {
+        if (!canSwitchProfile || switchingProfile) return;
+        const target = role === 'bd' ? 'talent' : 'bd';
+        setSwitchingProfile(true);
+        try {
+            await switchActiveProfile(target);
+            setAccountProfiles((prev) => (prev ? { ...prev, active_profile: target } : prev));
+            setIsAvatarMenuOpen(false);
+            window.dispatchEvent(new CustomEvent('hp-profile-updated'));
+            navigate('/app/dashboard');
+        } catch (err) {
+            console.error('Switch profile error:', err);
+        } finally {
+            setSwitchingProfile(false);
+        }
+    };
+
     const handleSignOut = async () => {
         try {
             await signOut();
@@ -145,7 +160,7 @@ const DashboardLayout = () => {
         navigate(q ? `/app/jobs?q=${encodeURIComponent(q)}` : '/app/jobs');
     };
 
-    const baseNavItems = role === 'bd' ? [
+    const navItems = role === 'bd' ? [
         { path: '/app/dashboard', icon: <FaHome />, label: 'BD Dashboard', mobileLabel: 'BD' },
         { path: '/app/profile', icon: <FaUser />, label: 'BD Profile', mobileLabel: 'Profile' },
         { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
@@ -165,10 +180,6 @@ const DashboardLayout = () => {
         { path: '/app/profile', icon: <FaUser />, label: 'My Profile', mobileLabel: 'Profile' },
         { path: '/app/settings', icon: <FaCog />, label: 'Settings', mobileLabel: 'Settings' },
     ];
-
-    const navItems = isAdmin
-        ? [...baseNavItems, { path: '/admin?tab=verifications', icon: <FaShieldAlt />, label: 'Admin', mobileLabel: 'Admin', badgeCount: pendingReviewCount }]
-        : baseNavItems;
 
     const mobileBottomItems = navItems.slice(0, 5);
 
@@ -221,9 +232,6 @@ const DashboardLayout = () => {
                         >
                             <span className="hp-nav-icon">{item.icon}</span>
                             {!isCollapsed && <span className="hp-nav-label">{item.label}</span>}
-                            {!isCollapsed && item.badgeCount > 0 && (
-                                <Badge variant="orange" style={{ marginLeft: 'auto' }}>{item.badgeCount}</Badge>
-                            )}
                         </NavLink>
                     ))}
                 </nav>
@@ -350,6 +358,20 @@ const DashboardLayout = () => {
                                     )}
                                 </div>
                                 <span className="hp-avatar-name">{username}</span>
+                                <span
+                                    style={{
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        textTransform: 'uppercase',
+                                        padding: '2px 6px',
+                                        borderRadius: '999px',
+                                        background: 'var(--color-primary-soft)',
+                                        color: 'var(--color-primary)',
+                                        border: '1px solid var(--color-primary-border)',
+                                    }}
+                                >
+                                    {role === 'bd' ? 'BD' : role === 'project' ? 'Project' : 'Talent'}
+                                </span>
                                 <FaChevronDown size={11} className="hp-avatar-caret" />
                             </button>
 
@@ -357,9 +379,18 @@ const DashboardLayout = () => {
                                 <div className="hp-avatar-dropdown">
                                     <div className="hp-dropdown-user">
                                         <strong>@{username}</strong>
-                                        <Badge variant="orange">{role}</Badge>
+                                        <Badge variant="orange">{role === 'bd' ? 'BD' : role === 'project' ? 'Project' : 'Talent'}</Badge>
                                     </div>
                                     <div className="hp-dropdown-divider" />
+                                    {canSwitchProfile && (
+                                        <button
+                                            type="button"
+                                            disabled={switchingProfile}
+                                            onClick={handleSwitchProfile}
+                                        >
+                                            <FaExchangeAlt /> {switchingProfile ? 'Switching...' : `Switch profile (${role === 'bd' ? 'Talent' : 'BD'})`}
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -872,13 +903,18 @@ const DashboardLayout = () => {
                         right: 0;
                         bottom: 0;
                         height: 64px;
+                        padding: 0 var(--space-2);
+                        padding-bottom: env(safe-area-inset-bottom, 0px);
                         background: var(--color-surface);
                         border-top: 1px solid var(--color-border);
-                        display: grid;
-                        grid-template-columns: repeat(5, 1fr);
+                        display: flex;
+                        align-items: stretch;
+                        justify-content: space-evenly;
                         z-index: 50;
                     }
                     .hp-bottom-link {
+                        flex: 1;
+                        max-width: 100px;
                         display: flex;
                         flex-direction: column;
                         align-items: center;
@@ -887,6 +923,7 @@ const DashboardLayout = () => {
                         color: var(--color-text-subtle);
                         font-size: 0.7rem;
                         font-weight: 500;
+                        text-align: center;
                         transition: color 0.15s ease;
                     }
                     .hp-bottom-icon {

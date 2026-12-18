@@ -392,13 +392,31 @@ const BdProfile = () => {
                 .hp-field input,
                 .hp-field textarea {
                     width: 100%;
+                    min-width: 0;
                     padding: 10px 12px;
                     border-radius: var(--radius);
                     border: 1px solid var(--color-border-strong);
                     background: var(--color-surface-elevated);
                     color: var(--color-text);
-                    font-size: var(--text-sm);
+                    font-size: 16px;
                     font-family: inherit;
+                }
+                @media (max-width: 600px) {
+                    .hp-bd-prof-head {
+                        flex-direction: row;
+                        align-items: center;
+                        gap: var(--space-3);
+                    }
+                    .hp-bd-avatar {
+                        width: 60px;
+                        height: 60px;
+                    }
+                    .hp-bd-prof-meta h1 {
+                        font-size: var(--text-xl) !important;
+                    }
+                    .hp-bd-profile button[type="submit"] {
+                        width: 100%;
+                    }
                 }
             `}</style>
         </div>
