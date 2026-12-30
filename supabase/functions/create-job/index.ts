@@ -76,7 +76,25 @@ async function broadcastNewJobEmail(
       </div>
     `;
 
-    // Collect all deliverable user emails (excluding poster and @wallet.local)
+    // Collect deliverable emails ONLY for Talent accounts (never send to project or bd-only accounts)
+    const { data: talentProfiles, error: talentErr } = await supabaseAdmin
+      .from('profiles')
+      .select('id, role, account_type')
+      .or('account_type.eq.talent,and(account_type.is.null,role.eq.talent)');
+
+    if (talentErr) throw talentErr;
+
+    const talentIds = new Set(
+      (talentProfiles || [])
+        .filter((p: { role?: string; account_type?: string }) => {
+          const acctType = p.account_type || p.role;
+          return acctType === 'talent';
+        })
+        .map((p: { id: string }) => p.id),
+    );
+
+    if (talentIds.size === 0) return;
+
     const recipients: string[] = [];
     let page = 1;
     const perPage = 200;
@@ -86,6 +104,8 @@ async function broadcastNewJobEmail(
       const users = data?.users || [];
       for (const u of users) {
         if (u.id === posterUserId) continue;
+        if (!talentIds.has(u.id)) continue;
+        if (u.user_metadata?.account_type === 'project' || u.user_metadata?.role === 'project') continue;
         if (!u.email || u.email.endsWith('@wallet.local')) continue;
         recipients.push(u.email);
       }
