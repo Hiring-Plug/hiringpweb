@@ -31,7 +31,7 @@ const Login = () => {
     const [password, setPassword] = useState('');
     const [otpStep, setOtpStep] = useState(false);
     const [otpCode, setOtpCode] = useState('');
-    const [errorState, setErrorState] = useState(null); // 'wrong' | 'expired' | 'locked' | null
+    const [, setErrorState] = useState(null); // 'wrong' | 'expired' | 'locked' | null
     const [resendCooldown, setResendCooldown] = useState(0);
     const [lockoutSeconds, setLockoutSeconds] = useState(0);
     const [error, setError] = useState(null);

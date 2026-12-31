@@ -176,7 +176,7 @@ async function sendAdminPendingReviewEmail(
 
     const projectName = proj?.full_name || proj?.username || projectId;
     const appUrl = (Deno.env.get('APP_URL')?.trim() || 'https://www.hiringplug.xyz').replace(/\/+$/, '');
-    const adminLink = `${appUrl}/admin?tab=verifications&projectId=${encodeURIComponent(projectId)}`;
+    const adminLink = `${appUrl}/3476admin2025?tab=verifications&projectId=${encodeURIComponent(projectId)}`;
 
     const stepSummary = [
       `Domain: ${verification.domain ? `Provided (${verification.domain})` : verification.domain_skipped ? 'Skipped' : 'Not provided'}`,

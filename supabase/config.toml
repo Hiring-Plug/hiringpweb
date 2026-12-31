@@ -44,3 +44,8 @@ entrypoint = "./functions/verify-verification-payment/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/bd-commission/index.ts"
+
+[functions.verify-bd]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/verify-bd/index.ts"

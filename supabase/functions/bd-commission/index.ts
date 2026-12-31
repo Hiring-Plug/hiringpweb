@@ -101,7 +101,90 @@ function generateReferralCode(): string {
   return code;
 }
 
-async function getLiveSettings(supabaseAdmin: ReturnType<typeof createClient>) {
+function getLiveSettings(supabaseAdmin: ReturnType<typeof createClient>) {
+  return _getLiveSettings(supabaseAdmin);
+}
+
+// Mirrored from src/utils/bdChannels.js
+function stripTrackingAndSlashes(value: string): string {
+  return value.replace(/[?#].*$/, '').replace(/\/+$/, '').trim();
+}
+
+function normalizeBdChannel(
+  type: 'telegram' | 'x' | 'discord' | 'email',
+  rawValue: unknown,
+): string | null {
+  if (rawValue === null || rawValue === undefined) return null;
+  const trimmed = String(rawValue).trim();
+  if (!trimmed) return null;
+
+  const cleaned = stripTrackingAndSlashes(trimmed).toLowerCase();
+  if (!cleaned) return null;
+
+  switch (type) {
+    case 'telegram': {
+      let handle = cleaned.startsWith('telegram:') ? cleaned.slice('telegram:'.length) : cleaned;
+      handle = handle
+        .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me|telegram\.dog)\//, '')
+        .replace(/^(www\.)?(t\.me|telegram\.me|telegram\.dog)\//, '')
+        .replace(/^@+/, '')
+        .replace(/^\/+|\/+$/g, '')
+        .trim();
+      return handle ? `telegram:${handle}` : null;
+    }
+    case 'x': {
+      let handle = cleaned.startsWith('x:')
+        ? cleaned.slice('x:'.length)
+        : cleaned.startsWith('twitter:')
+          ? cleaned.slice('twitter:'.length)
+          : cleaned;
+      handle = handle
+        .replace(/^https?:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\//, '')
+        .replace(/^(www\.|mobile\.)?(x\.com|twitter\.com)\//, '')
+        .replace(/^@+/, '')
+        .replace(/^\/+|\/+$/g, '')
+        .trim();
+      return handle ? `x:${handle}` : null;
+    }
+    case 'discord': {
+      let handle = cleaned.startsWith('discord:') ? cleaned.slice('discord:'.length) : cleaned;
+      handle = handle.replace(/^@+/, '').replace(/^\/+|\/+$/g, '').trim();
+      return handle || null;
+    }
+    case 'email': {
+      const email = cleaned.replace(/^mailto:/, '').replace(/\/+$/, '').trim();
+      return email || null;
+    }
+  }
+}
+
+async function logBdVerificationEvent(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  params: {
+    bdUserId: string;
+    actorUserId?: string | null;
+    actorEmail?: string | null;
+    action: string;
+    previousStatus?: string | null;
+    newStatus?: string | null;
+    details?: Record<string, unknown>;
+  },
+) {
+  const { error } = await supabaseAdmin.from('bd_verification_logs').insert([{
+    bd_user_id: params.bdUserId,
+    actor_user_id: params.actorUserId ?? null,
+    actor_email: params.actorEmail ?? null,
+    action: params.action,
+    previous_status: params.previousStatus ?? null,
+    new_status: params.newStatus ?? null,
+    details: params.details ?? {},
+  }]);
+  if (error) {
+    console.error('[bd-commission] Failed to write verification log:', error);
+  }
+}
+
+async function _getLiveSettings(supabaseAdmin: ReturnType<typeof createClient>) {
   const { data } = await supabaseAdmin
     .from('platform_settings')
     .select('*')
@@ -113,6 +196,7 @@ async function getLiveSettings(supabaseAdmin: ReturnType<typeof createClient>) {
     skip_fee_cents: data?.skip_fee_cents ?? 750,
     spend_threshold_cents: data?.spend_threshold_cents ?? BD_CONFIG.SPEND_THRESHOLD_CENTS,
     token_upfront_hold_days: data?.token_upfront_hold_days ?? BD_CONFIG.TOKEN_UPFRONT_HOLD_DAYS,
+    auto_approve_bds: Boolean(data?.auto_approve_bds),
   };
 }
 
@@ -341,14 +425,22 @@ serve(async (req) => {
         );
       }
 
-      const { data: existingBd } = await supabaseAdmin
-        .from('bd_profiles')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      const [{ data: existingBd }, liveSettings] = await Promise.all([
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('*')
+          .eq('user_id', user.id)
+          .maybeSingle(),
+        getLiveSettings(supabaseAdmin),
+      ]);
 
       const nowIso = new Date().toISOString();
       const referralCode = existingBd?.referral_code || prof?.bd_referral_code || generateReferralCode();
+      const currentVerifStatus = existingBd?.verification_status || 'pending';
+      const nextVerifStatus =
+        currentVerifStatus === 'pending' && liveSettings.auto_approve_bds
+          ? 'approved'
+          : currentVerifStatus;
 
       const { data: savedBd, error: bdErr } = await supabaseAdmin
         .from('bd_profiles')
@@ -358,6 +450,7 @@ serve(async (req) => {
           referral_code: referralCode,
           wallet_address: walletAddress,
           status: 'active',
+          verification_status: nextVerifStatus,
           terms_accepted_at: existingBd?.terms_accepted_at || nowIso,
           updated_at: nowIso,
         }, { onConflict: 'user_id' })
@@ -365,6 +458,18 @@ serve(async (req) => {
         .single();
 
       if (bdErr) throw bdErr;
+
+      if (currentVerifStatus !== 'approved' && nextVerifStatus === 'approved') {
+        await logBdVerificationEvent(supabaseAdmin, {
+          bdUserId: user.id,
+          actorUserId: user.id,
+          actorEmail: 'system (auto-approve)',
+          action: 'auto_approved',
+          previousStatus: currentVerifStatus,
+          newStatus: 'approved',
+          details: { trigger: 'complete_bd_setup' },
+        });
+      }
 
       await supabaseAdmin
         .from('profiles')
@@ -387,7 +492,7 @@ serve(async (req) => {
     }
 
     // --- BD SELF-SERVICE ACTIONS ---
-    if (action === 'bd_get_dashboard' || action === 'bd_update_wallet') {
+    if (action === 'bd_get_dashboard' || action === 'bd_update_wallet' || action === 'bd_update_channels') {
       const [{ data: baseProfile, error: profErr }, { data: bdRow }] = await Promise.all([
         supabaseAdmin
           .from('profiles')
@@ -451,11 +556,102 @@ serve(async (req) => {
         if (upProfErr) throw upProfErr;
       }
 
-      const [{ data: updatedProfile }, { data: referredProjects }, { data: ledger }, liveSettings] = await Promise.all([
+      if (action === 'bd_update_channels') {
+        const telegram = normalizeBdChannel('telegram', body?.telegram);
+        const x = normalizeBdChannel('x', body?.x);
+        const discord = normalizeBdChannel('discord', body?.discord);
+        const email = normalizeBdChannel('email', body?.email);
+
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return jsonResponse({ error: 'Please enter a valid email address.' }, 400, corsHeaders);
+        }
+
+        const checks: Array<{ col: string; label: string; val: string | null }> = [
+          { col: 'telegram_channel', label: 'Telegram', val: telegram },
+          { col: 'x_channel', label: 'X', val: x },
+          { col: 'discord_channel', label: 'Discord', val: discord },
+          { col: 'email_channel', label: 'Email', val: email },
+        ];
+
+        for (const item of checks) {
+          if (!item.val) continue;
+          const { data: conflict, error: conflictErr } = await supabaseAdmin
+            .from('bd_profiles')
+            .select('user_id')
+            .eq(item.col, item.val)
+            .neq('user_id', user.id)
+            .maybeSingle();
+          if (conflictErr) throw conflictErr;
+          if (conflict) {
+            return jsonResponse(
+              { error: `${item.label} channel "${item.val}" is already registered to another BD.` },
+              409,
+              corsHeaders,
+            );
+          }
+        }
+
+        const liveSettings = await getLiveSettings(supabaseAdmin);
+        const prevStatus = bdRow?.verification_status || 'pending';
+        const nextStatus =
+          prevStatus === 'pending' && liveSettings.auto_approve_bds
+            ? 'approved'
+            : prevStatus;
+
+        const { data: savedBd, error: saveErr } = await supabaseAdmin
+          .from('bd_profiles')
+          .upsert({
+            user_id: user.id,
+            referral_code: referralCode,
+            telegram_channel: telegram,
+            x_channel: x,
+            discord_channel: discord,
+            email_channel: email,
+            verification_status: nextStatus,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'user_id' })
+          .select('*')
+          .single();
+
+        if (saveErr) {
+          if ((saveErr as { code?: string }).code === '23505') {
+            return jsonResponse(
+              { error: 'One of these official channels is already registered to another BD.' },
+              409,
+              corsHeaders,
+            );
+          }
+          throw saveErr;
+        }
+
+        await logBdVerificationEvent(supabaseAdmin, {
+          bdUserId: user.id,
+          actorUserId: user.id,
+          actorEmail: user.email || null,
+          action: prevStatus !== 'approved' && nextStatus === 'approved' ? 'auto_approved' : 'channels_updated',
+          previousStatus: prevStatus,
+          newStatus: nextStatus,
+          details: {
+            telegram_channel: telegram,
+            x_channel: x,
+            discord_channel: discord,
+            email_channel: email,
+          },
+        });
+
+        return jsonResponse({ bd_profile: savedBd }, 200, corsHeaders);
+      }
+
+      const [{ data: updatedProfile }, { data: updatedBdRow }, { data: referredProjects }, { data: ledger }, liveSettings] = await Promise.all([
         supabaseAdmin
           .from('profiles')
           .select('id, username, bd_referral_code, bd_wallet_address')
           .eq('id', user.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('*')
+          .eq('user_id', user.id)
           .maybeSingle(),
         supabaseAdmin
           .from('profiles')
@@ -490,6 +686,7 @@ serve(async (req) => {
       return jsonResponse(
         {
           profile: updatedProfile,
+          bd_profile: updatedBdRow,
           referred_projects: enrichedProjects,
           ledger: ledger || [],
           config: { ...BD_CONFIG, ...liveSettings },
@@ -831,11 +1028,109 @@ serve(async (req) => {
       return jsonResponse({ settings }, 200, corsHeaders);
     }
 
+    if (action === 'admin_list_bd_verifications') {
+      const [{ data: bdRows, error: bdErr }, { data: logs, error: logErr }] = await Promise.all([
+        supabaseAdmin
+          .from('bd_profiles')
+          .select('*')
+          .order('updated_at', { ascending: false }),
+        supabaseAdmin
+          .from('bd_verification_logs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100),
+      ]);
+      if (bdErr) throw bdErr;
+      if (logErr) throw logErr;
+
+      const userIds = Array.from(
+        new Set([
+          ...(bdRows || []).map((b: { user_id: string }) => b.user_id),
+          ...(logs || []).map((l: { bd_user_id: string }) => l.bd_user_id),
+        ].filter(Boolean)),
+      );
+
+      let profileMap: Record<string, { username?: string; full_name?: string }> = {};
+      if (userIds.length > 0) {
+        const { data: profs } = await supabaseAdmin
+          .from('profiles')
+          .select('id, username, full_name')
+          .in('id', userIds);
+        for (const p of profs || []) {
+          profileMap[p.id] = p;
+        }
+      }
+
+      const bds = (bdRows || []).map((b: Record<string, unknown>) => {
+        const prof = profileMap[String(b.user_id)] || {};
+        return {
+          ...b,
+          username: prof.username || null,
+          full_name: prof.full_name || null,
+        };
+      });
+
+      const enrichedLogs = (logs || []).map((l: Record<string, unknown>) => {
+        const bdMatch = (bdRows || []).find((b: { user_id: string }) => b.user_id === l.bd_user_id);
+        const prof = profileMap[String(l.bd_user_id)] || {};
+        return {
+          ...l,
+          bd_name: bdMatch?.display_name || prof.full_name || prof.username || String(l.bd_user_id),
+        };
+      });
+
+      return jsonResponse({ bds, logs: enrichedLogs }, 200, corsHeaders);
+    }
+
+    if (action === 'admin_set_bd_status') {
+      const bdUserId = typeof body?.bdUserId === 'string' ? body.bdUserId.trim() : '';
+      const nextStatus = body?.status === 'approved' ? 'approved' : body?.status === 'revoked' ? 'revoked' : '';
+      if (!bdUserId || !nextStatus) {
+        return jsonResponse({ error: 'bdUserId and status (approved or revoked) are required.' }, 400, corsHeaders);
+      }
+
+      const { data: existingBd, error: fetchErr } = await supabaseAdmin
+        .from('bd_profiles')
+        .select('*')
+        .eq('user_id', bdUserId)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!existingBd) {
+        return jsonResponse({ error: 'BD profile not found.' }, 404, corsHeaders);
+      }
+
+      const previousStatus = existingBd.verification_status || 'pending';
+      const { data: updatedBd, error: upErr } = await supabaseAdmin
+        .from('bd_profiles')
+        .update({
+          verification_status: nextStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', bdUserId)
+        .select('*')
+        .single();
+
+      if (upErr) throw upErr;
+
+      await logBdVerificationEvent(supabaseAdmin, {
+        bdUserId,
+        actorUserId: user.id,
+        actorEmail: user.email || null,
+        action: nextStatus,
+        previousStatus,
+        newStatus: nextStatus,
+      });
+
+      return jsonResponse({ bd_profile: updatedBd }, 200, corsHeaders);
+    }
+
     if (action === 'admin_update_settings') {
       const baseFeeCents = Math.max(0, Math.round(Number(body?.base_fee_cents) || 0));
       const skipFeeCents = Math.max(0, Math.round(Number(body?.skip_fee_cents) || 0));
       const spendThresholdCents = Math.max(0, Math.round(Number(body?.spend_threshold_cents) || 0));
       const holdDays = Math.max(0, Math.round(Number(body?.token_upfront_hold_days) || 0));
+      const autoApproveBds = Boolean(body?.auto_approve_bds);
 
       const { data: saved, error: upErr } = await supabaseAdmin
         .from('platform_settings')
@@ -845,6 +1140,7 @@ serve(async (req) => {
           skip_fee_cents: skipFeeCents,
           spend_threshold_cents: spendThresholdCents,
           token_upfront_hold_days: holdDays,
+          auto_approve_bds: autoApproveBds,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'id' })
         .select('*')

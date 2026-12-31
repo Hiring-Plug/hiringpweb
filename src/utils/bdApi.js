@@ -57,6 +57,24 @@ export function updateBdWallet(walletAddress) {
     return invokeBdFn({ action: 'bd_update_wallet', walletAddress });
 }
 
+export function updateBdChannels({ telegram, x, discord, email }) {
+    return invokeBdFn({
+        action: 'bd_update_channels',
+        telegram,
+        x,
+        discord,
+        email,
+    });
+}
+
+export function adminListBdVerifications() {
+    return invokeBdFn({ action: 'admin_list_bd_verifications' });
+}
+
+export function adminSetBdStatus(bdUserId, status) {
+    return invokeBdFn({ action: 'admin_set_bd_status', bdUserId, status });
+}
+
 export function adminListVerifications() {
     return invokeBdFn({ action: 'admin_list_verifications' });
 }

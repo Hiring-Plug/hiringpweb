@@ -13,6 +13,7 @@ import Communities from './pages/Communities'
 import Login from './pages/Login'
 import Signup from './pages/Signup'
 import BdSignup from './pages/BdSignup'
+import VerifyBd from './pages/VerifyBd'
 import LegalDocument from './pages/LegalDocument'
 import Onboarding from './pages/Onboarding'
 import Litepaper from './pages/Litepaper'
@@ -104,7 +105,6 @@ function BdOnlyRoute() {
 
   useEffect(() => {
     if (!user?.id || !supabase) {
-      setStatus('denied');
       return;
     }
     let cancelled = false;
@@ -126,11 +126,11 @@ function BdOnlyRoute() {
     };
   }, [user?.id, user?.user_metadata]);
 
+  if (!user?.id || !supabase || status === 'denied') {
+    return <Navigate to="/app/dashboard" replace />;
+  }
   if (status === 'checking') {
     return <div style={{ color: '#fff', padding: '2rem' }}>Checking access...</div>;
-  }
-  if (status === 'denied') {
-    return <Navigate to="/app/dashboard" replace />;
   }
   return <BdDashboard />;
 }
@@ -191,7 +191,7 @@ function App() {
                     <ScrollToTop />
                     <div className="app-container">
                       {/* Hide Navbar/Footer for Admin, Onboarding AND Dashboard routes to give full app feel */}
-                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && <Navbar />}
+                      {!pathname.startsWith('/3476admin2025') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && <Navbar />}
 
                       <main style={{ minHeight: '80vh' }}>
                         <Routes>
@@ -207,6 +207,7 @@ function App() {
                           <Route path="/login" element={<Login />} />
                           <Route path="/signup" element={<Signup />} />
                           <Route path="/bd/signup" element={<BdSignup />} />
+                          <Route path="/verify-bd" element={<VerifyBd />} />
                           <Route path="/onboarding" element={
                             <ProtectedRoute>
                               <Onboarding />
@@ -240,11 +241,11 @@ function App() {
                           </Route>
 
                           {/* Admin Routes */}
-                          <Route path="/admin" element={<Admin />} />
+                          <Route path="/3476admin2025" element={<Admin />} />
                           <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                       </main>
-                      {!pathname.startsWith('/admin') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && pathname !== '/litepaper' && <Footer />}
+                      {!pathname.startsWith('/3476admin2025') && !pathname.startsWith('/app') && !pathname.startsWith('/onboarding') && pathname !== '/litepaper' && <Footer />}
                     </div>
                   </ConfirmProvider>
                 </ToastProvider>

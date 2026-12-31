@@ -43,17 +43,25 @@ const Projects = () => {
     const [appliedJobIds, setAppliedJobIds] = useState([]);
 
     useEffect(() => {
+        let cancelled = false;
         if (!user?.id || !supabase) {
-            setAppliedJobIds([]);
-            return;
+            Promise.resolve().then(() => {
+                if (!cancelled) setAppliedJobIds([]);
+            });
+            return () => {
+                cancelled = true;
+            };
         }
         supabase
             .from('applications')
             .select('job_id')
             .eq('applicant_id', user.id)
             .then(({ data }) => {
-                if (data) setAppliedJobIds(data.map((r) => String(r.job_id)));
+                if (!cancelled && data) setAppliedJobIds(data.map((r) => String(r.job_id)));
             });
+        return () => {
+            cancelled = true;
+        };
     }, [user?.id]);
 
     // Only keep real jobs stored in Supabase and posted by a user, with Hot jobs first

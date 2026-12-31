@@ -10,6 +10,8 @@ import {
     adminGetSettings,
     adminUpdateSettings,
     adminWaiveVerificationPayment,
+    adminListBdVerifications,
+    adminSetBdStatus,
 } from '../utils/bdApi';
 import { formatCommissionAmount } from '../config/bdConfig';
 import { useToast } from '../context/useToast';
@@ -33,6 +35,9 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
     const [ledger, setLedger] = useState([]);
     const [projects, setProjects] = useState([]);
     const [bds, setBds] = useState([]);
+    const [bdVerifications, setBdVerifications] = useState([]);
+    const [bdLogs, setBdLogs] = useState([]);
+    const [bdSearch, setBdSearch] = useState('');
     const [bdFilter, setBdFilter] = useState('all');
     const [busyId, setBusyId] = useState(null);
     const [paidNotes, setPaidNotes] = useState({});
@@ -51,6 +56,7 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
         skipFeeUsd: '7.50',
         spendThresholdUsd: '300.00',
         holdDays: '7',
+        autoApproveBds: false,
     });
     const [savingSettings, setSavingSettings] = useState(false);
     const [waiveEmail, setWaiveEmail] = useState('');
@@ -62,6 +68,10 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
             if (mode === 'verifications') {
                 const res = await adminListVerifications();
                 setVerifications(res.verifications || []);
+            } else if (mode === 'bd_verification') {
+                const res = await adminListBdVerifications();
+                setBdVerifications(res.bds || []);
+                setBdLogs(res.logs || []);
             } else if (mode === 'settings') {
                 const res = await adminGetSettings();
                 const s = res.settings || {};
@@ -70,6 +80,7 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
                     skipFeeUsd: ((s.skip_fee_cents ?? 750) / 100).toFixed(2),
                     spendThresholdUsd: ((s.spend_threshold_cents ?? 30000) / 100).toFixed(2),
                     holdDays: String(s.token_upfront_hold_days ?? 7),
+                    autoApproveBds: Boolean(s.auto_approve_bds),
                 });
             } else {
                 const res = await adminListLedger();
@@ -170,6 +181,24 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
         }
     };
 
+    const handleSetBdStatus = async (bdUserId, status) => {
+        setBusyId(bdUserId);
+        try {
+            await adminSetBdStatus(bdUserId, status);
+            showToast(
+                status === 'approved'
+                    ? 'BD approved and official channels whitelisted.'
+                    : 'BD revoked and all channels removed from whitelist.',
+                status === 'approved' ? 'success' : 'info',
+            );
+            await load();
+        } catch (err) {
+            showToast(err.message || 'Failed to update BD status.', 'error');
+        } finally {
+            setBusyId(null);
+        }
+    };
+
     const handleSaveSettings = async (e) => {
         e.preventDefault();
         const baseFeeCents = Math.round((parseFloat(settingsForm.baseFeeUsd) || 0) * 100);
@@ -184,6 +213,7 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
                 skip_fee_cents: skipFeeCents,
                 spend_threshold_cents: spendThresholdCents,
                 token_upfront_hold_days: holdDays,
+                auto_approve_bds: Boolean(settingsForm.autoApproveBds),
             });
             showToast('Platform verification & BD settings updated!', 'success');
         } catch (err) {
@@ -286,10 +316,164 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
                             style={{ width: '100%', padding: '10px', background: '#000', color: '#fff', border: '1px solid #333', borderRadius: '6px' }}
                         />
                     </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.85rem', color: '#ccc', cursor: 'pointer' }}>
+                        <input
+                            type="checkbox"
+                            checked={Boolean(settingsForm.autoApproveBds)}
+                            onChange={(e) => setSettingsForm((p) => ({ ...p, autoApproveBds: e.target.checked }))}
+                        />
+                        <span>Auto-approve new / pending BDs (off = manual admin approval)</span>
+                    </label>
                     <Button type="submit" variant="primary" disabled={savingSettings}>
                         {savingSettings ? 'Saving...' : 'Save Settings'}
                     </Button>
                 </form>
+            </div>
+        );
+    }
+
+    if (mode === 'bd_verification') {
+        const q = bdSearch.trim().toLowerCase();
+        const filteredBds = bdVerifications.filter((b) => {
+            if (!q) return true;
+            const fields = [
+                b.display_name,
+                b.full_name,
+                b.username,
+                b.referral_code,
+                b.telegram_channel,
+                b.x_channel,
+                b.discord_channel,
+                b.email_channel,
+                b.verification_status,
+            ];
+            return fields.some((f) => String(f || '').toLowerCase().includes(q));
+        });
+
+        return (
+            <div className="admin-section" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                <div className="section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <h3>BD Verification ({filteredBds.length})</h3>
+                    <input
+                        type="search"
+                        value={bdSearch}
+                        onChange={(e) => setBdSearch(e.target.value)}
+                        placeholder="Search BD name, channel, status..."
+                        style={{ padding: '8px 12px', background: '#000', color: '#fff', border: '1px solid #333', borderRadius: '6px', minWidth: '260px' }}
+                    />
+                </div>
+
+                <div className="data-table-wrapper">
+                    <table className="data-table">
+                        <thead>
+                            <tr>
+                                <th>BD Name</th>
+                                <th>Telegram</th>
+                                <th>X</th>
+                                <th>Discord</th>
+                                <th>Email</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {filteredBds.length === 0 ? (
+                                <tr>
+                                    <td colSpan={7} style={{ textAlign: 'center', color: '#888' }}>
+                                        No BDs match your search.
+                                    </td>
+                                </tr>
+                            ) : (
+                                filteredBds.map((b) => {
+                                    const status = b.verification_status || 'pending';
+                                    const name = b.display_name || b.full_name || b.username || b.user_id;
+                                    const isBusy = busyId === b.user_id;
+                                    return (
+                                        <tr key={b.user_id}>
+                                            <td>
+                                                <strong>{name}</strong>
+                                                {b.referral_code && (
+                                                    <div style={{ fontSize: '0.75rem', color: '#888' }}>
+                                                        Code: {b.referral_code}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td style={{ fontSize: '0.8rem' }}>{b.telegram_channel || '—'}</td>
+                                            <td style={{ fontSize: '0.8rem' }}>{b.x_channel || '—'}</td>
+                                            <td style={{ fontSize: '0.8rem' }}>{b.discord_channel || '—'}</td>
+                                            <td style={{ fontSize: '0.8rem' }}>{b.email_channel || '—'}</td>
+                                            <td>
+                                                <span className="type-tag">{status}</span>
+                                            </td>
+                                            <td>
+                                                <div style={{ display: 'flex', gap: '8px' }}>
+                                                    <Button
+                                                        variant="primary"
+                                                        size="sm"
+                                                        disabled={isBusy || status === 'approved'}
+                                                        onClick={() => handleSetBdStatus(b.user_id, 'approved')}
+                                                    >
+                                                        Approve
+                                                    </Button>
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        disabled={isBusy || status === 'revoked'}
+                                                        onClick={() => handleSetBdStatus(b.user_id, 'revoked')}
+                                                    >
+                                                        Revoke
+                                                    </Button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div className="section-header" style={{ marginTop: '8px' }}>
+                    <h3>Verification Audit Log ({bdLogs.length})</h3>
+                </div>
+                <div className="data-table-wrapper">
+                    <table className="data-table">
+                        <thead>
+                            <tr>
+                                <th>When</th>
+                                <th>Who</th>
+                                <th>BD</th>
+                                <th>Action</th>
+                                <th>Status Change</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {bdLogs.length === 0 ? (
+                                <tr>
+                                    <td colSpan={5} style={{ textAlign: 'center', color: '#888' }}>
+                                        No verification activity logged yet.
+                                    </td>
+                                </tr>
+                            ) : (
+                                bdLogs.map((log) => (
+                                    <tr key={log.id}>
+                                        <td style={{ fontSize: '0.8rem', color: '#aaa' }}>
+                                            {new Date(log.created_at).toLocaleString()}
+                                        </td>
+                                        <td style={{ fontSize: '0.8rem' }}>{log.actor_email || log.actor_user_id || 'system'}</td>
+                                        <td style={{ fontSize: '0.8rem' }}>{log.bd_name || log.bd_user_id}</td>
+                                        <td><span className="type-tag">{log.action}</span></td>
+                                        <td style={{ fontSize: '0.8rem', color: '#ccc' }}>
+                                            {log.previous_status && log.new_status
+                                                ? `${log.previous_status} → ${log.new_status}`
+                                                : (log.new_status || '—')}
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         );
     }

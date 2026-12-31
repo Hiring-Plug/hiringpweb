@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../context/useToast';
 import { supabase } from '../../supabaseClient';
-import { fetchBdDashboard, updateBdWallet } from '../../utils/bdApi';
+import { fetchBdDashboard, updateBdWallet, updateBdChannels } from '../../utils/bdApi';
+import { normalizeBdChannels } from '../../utils/bdChannels';
 import Card from '../../components/Card';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
@@ -10,6 +11,8 @@ import Skeleton from '../../components/Skeleton';
 import {
     FaCamera,
     FaCopy,
+    FaDiscord,
+    FaEnvelope,
     FaGlobe,
     FaLinkedin,
     FaMapMarkerAlt,
@@ -26,8 +29,17 @@ const BdProfile = () => {
 
     const [loading, setLoading] = useState(true);
     const [savingProfile, setSavingProfile] = useState(false);
+    const [savingChannels, setSavingChannels] = useState(false);
     const [savingWallet, setSavingWallet] = useState(false);
     const [uploadingAvatar, setUploadingAvatar] = useState(false);
+    const [channelsError, setChannelsError] = useState('');
+    const [verificationStatus, setVerificationStatus] = useState('pending');
+    const [officialChannels, setOfficialChannels] = useState({
+        telegram: '',
+        x: '',
+        discord: '',
+        email: '',
+    });
 
     const [bdInfo, setBdInfo] = useState({
         username: '',
@@ -51,6 +63,15 @@ const BdProfile = () => {
 
             const code = bdRes?.profile?.bd_referral_code || prof?.bd_referral_code || '';
             const wallet = bdRes?.profile?.bd_wallet_address || prof?.bd_wallet_address || '';
+            const bdProf = bdRes?.bd_profile || {};
+
+            setVerificationStatus(bdProf?.verification_status || 'pending');
+            setOfficialChannels({
+                telegram: bdProf?.telegram_channel || '',
+                x: bdProf?.x_channel || '',
+                discord: bdProf?.discord_channel || '',
+                email: bdProf?.email_channel || '',
+            });
 
             setBdInfo({
                 username: prof?.username || user.user_metadata?.username || '',
@@ -124,6 +145,41 @@ const BdProfile = () => {
         }
     };
 
+    const handleSaveChannels = async (e) => {
+        e.preventDefault();
+        setChannelsError('');
+        const normalized = normalizeBdChannels(officialChannels);
+
+        if (normalized.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized.email)) {
+            const msg = 'Please enter a valid email address.';
+            setChannelsError(msg);
+            showToast(msg, 'error');
+            return;
+        }
+
+        setSavingChannels(true);
+        try {
+            const res = await updateBdChannels(normalized);
+            const saved = res?.bd_profile || {};
+            setOfficialChannels({
+                telegram: saved.telegram_channel ?? normalized.telegram ?? '',
+                x: saved.x_channel ?? normalized.x ?? '',
+                discord: saved.discord_channel ?? normalized.discord ?? '',
+                email: saved.email_channel ?? normalized.email ?? '',
+            });
+            if (saved.verification_status) {
+                setVerificationStatus(saved.verification_status);
+            }
+            showToast('Official channels saved!', 'success');
+        } catch (err) {
+            const msg = err.message || 'Could not save official channels.';
+            setChannelsError(msg);
+            showToast(msg, 'error');
+        } finally {
+            setSavingChannels(false);
+        }
+    };
+
     const handleSaveWallet = async (e) => {
         e.preventDefault();
         setSavingWallet(true);
@@ -181,6 +237,17 @@ const BdProfile = () => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                             <h1 style={{ margin: 0, fontSize: 'var(--text-2xl)' }}>{displayName}</h1>
                             <Badge variant="orange">Business Developer</Badge>
+                            <Badge
+                                variant={
+                                    verificationStatus === 'approved'
+                                        ? 'success'
+                                        : verificationStatus === 'revoked'
+                                            ? 'danger'
+                                            : 'warning'
+                                }
+                            >
+                                Verification: {verificationStatus}
+                            </Badge>
                             {bdInfo.bd_referral_code && (
                                 <Badge variant="default">Code: {bdInfo.bd_referral_code}</Badge>
                             )}
@@ -305,6 +372,89 @@ const BdProfile = () => {
                     </div>
                 </Card>
             </div>
+
+            <Card
+                title="Official channels"
+                subtitle="Optional verified outreach channels. Entries are normalized and whitelisted while your BD status is approved."
+                interactive={false}
+                action={
+                    <Badge
+                        variant={
+                            verificationStatus === 'approved'
+                                ? 'success'
+                                : verificationStatus === 'revoked'
+                                    ? 'danger'
+                                    : 'warning'
+                        }
+                    >
+                        {verificationStatus}
+                    </Badge>
+                }
+            >
+                <form onSubmit={handleSaveChannels} className="hp-inline-form">
+                    <div className="hp-inline-grid">
+                        <div className="hp-field">
+                            <label><FaTelegram size={11} /> Telegram (optional)</label>
+                            <input
+                                value={officialChannels.telegram}
+                                onChange={(e) => {
+                                    setChannelsError('');
+                                    setOfficialChannels((p) => ({ ...p, telegram: e.target.value }));
+                                }}
+                                placeholder="@name or t.me/name"
+                                disabled={savingChannels}
+                            />
+                        </div>
+                        <div className="hp-field">
+                            <label><FaTwitter size={11} /> X (optional)</label>
+                            <input
+                                value={officialChannels.x}
+                                onChange={(e) => {
+                                    setChannelsError('');
+                                    setOfficialChannels((p) => ({ ...p, x: e.target.value }));
+                                }}
+                                placeholder="@handle or x.com/handle"
+                                disabled={savingChannels}
+                            />
+                        </div>
+                        <div className="hp-field">
+                            <label><FaDiscord size={11} /> Discord (optional)</label>
+                            <input
+                                value={officialChannels.discord}
+                                onChange={(e) => {
+                                    setChannelsError('');
+                                    setOfficialChannels((p) => ({ ...p, discord: e.target.value }));
+                                }}
+                                placeholder="username"
+                                disabled={savingChannels}
+                            />
+                        </div>
+                        <div className="hp-field">
+                            <label><FaEnvelope size={11} /> Email (optional)</label>
+                            <input
+                                type="text"
+                                value={officialChannels.email}
+                                onChange={(e) => {
+                                    setChannelsError('');
+                                    setOfficialChannels((p) => ({ ...p, email: e.target.value }));
+                                }}
+                                placeholder="bd@domain.com"
+                                disabled={savingChannels}
+                            />
+                        </div>
+                    </div>
+
+                    {channelsError && (
+                        <p style={{ margin: 0, color: '#ef4444', fontSize: 'var(--text-sm)' }}>
+                            {channelsError}
+                        </p>
+                    )}
+
+                    <Button type="submit" variant="primary" size="sm" disabled={savingChannels} style={{ alignSelf: 'flex-start' }}>
+                        {savingChannels ? 'Saving...' : 'Save Official Channels'}
+                    </Button>
+                </form>
+            </Card>
 
             <style>{`
                 .hp-bd-profile {

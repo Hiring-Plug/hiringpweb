@@ -488,6 +488,12 @@ const Admin = () => {
                         <FaShieldAlt /> Verifications
                     </button>
                     <button
+                        className={activeTab === 'bd_verification' ? 'active' : ''}
+                        onClick={() => { setActiveTab('bd_verification'); setSelectedApplicant(null); }}
+                    >
+                        <FaUser /> BD Verification
+                    </button>
+                    <button
                         className={activeTab === 'bd_payouts' ? 'active' : ''}
                         onClick={() => { setActiveTab('bd_payouts'); setSelectedApplicant(null); }}
                     >
@@ -775,6 +781,11 @@ const Admin = () => {
                         {/* Tab 3: Project Verifications */}
                         {activeTab === 'verifications' && (
                             <AdminBdAndVerifications mode="verifications" highlightProjectId={highlightProjectId} />
+                        )}
+
+                        {/* Tab 3b: BD Verification */}
+                        {activeTab === 'bd_verification' && (
+                            <AdminBdAndVerifications mode="bd_verification" />
                         )}
 
                         {/* Tab 4: BD Payouts & Service Spend */}
