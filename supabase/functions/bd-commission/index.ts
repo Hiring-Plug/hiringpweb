@@ -1125,6 +1125,99 @@ serve(async (req) => {
       return jsonResponse({ bd_profile: updatedBd }, 200, corsHeaders);
     }
 
+    if (action === 'admin_update_bd_channels') {
+      const bdUserId = typeof body?.bdUserId === 'string' ? body.bdUserId.trim() : '';
+      if (!bdUserId) {
+        return jsonResponse({ error: 'bdUserId is required.' }, 400, corsHeaders);
+      }
+
+      const { data: existingBd, error: fetchErr } = await supabaseAdmin
+        .from('bd_profiles')
+        .select('*')
+        .eq('user_id', bdUserId)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!existingBd) {
+        return jsonResponse({ error: 'BD profile not found.' }, 404, corsHeaders);
+      }
+
+      const telegram = normalizeBdChannel('telegram', body?.telegram);
+      const x = normalizeBdChannel('x', body?.x);
+      const discord = normalizeBdChannel('discord', body?.discord);
+      const email = normalizeBdChannel('email', body?.email);
+
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse({ error: 'Please enter a valid email address.' }, 400, corsHeaders);
+      }
+
+      const checks: Array<{ col: string; label: string; val: string | null }> = [
+        { col: 'telegram_channel', label: 'Telegram', val: telegram },
+        { col: 'x_channel', label: 'X', val: x },
+        { col: 'discord_channel', label: 'Discord', val: discord },
+        { col: 'email_channel', label: 'Email', val: email },
+      ];
+
+      for (const item of checks) {
+        if (!item.val) continue;
+        const { data: conflict, error: conflictErr } = await supabaseAdmin
+          .from('bd_profiles')
+          .select('user_id')
+          .eq(item.col, item.val)
+          .neq('user_id', bdUserId)
+          .maybeSingle();
+        if (conflictErr) throw conflictErr;
+        if (conflict) {
+          return jsonResponse(
+            { error: `${item.label} channel "${item.val}" is already registered to another BD.` },
+            409,
+            corsHeaders,
+          );
+        }
+      }
+
+      const { data: updatedBd, error: upErr } = await supabaseAdmin
+        .from('bd_profiles')
+        .update({
+          telegram_channel: telegram,
+          x_channel: x,
+          discord_channel: discord,
+          email_channel: email,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', bdUserId)
+        .select('*')
+        .single();
+
+      if (upErr) {
+        if ((upErr as { code?: string }).code === '23505') {
+          return jsonResponse(
+            { error: 'One of these official channels is already registered to another BD.' },
+            409,
+            corsHeaders,
+          );
+        }
+        throw upErr;
+      }
+
+      await logBdVerificationEvent(supabaseAdmin, {
+        bdUserId,
+        actorUserId: user.id,
+        actorEmail: user.email || null,
+        action: 'admin_channels_updated',
+        previousStatus: existingBd.verification_status || 'pending',
+        newStatus: existingBd.verification_status || 'pending',
+        details: {
+          telegram_channel: telegram,
+          x_channel: x,
+          discord_channel: discord,
+          email_channel: email,
+        },
+      });
+
+      return jsonResponse({ bd_profile: updatedBd }, 200, corsHeaders);
+    }
+
     if (action === 'admin_update_settings') {
       const baseFeeCents = Math.max(0, Math.round(Number(body?.base_fee_cents) || 0));
       const skipFeeCents = Math.max(0, Math.round(Number(body?.skip_fee_cents) || 0));

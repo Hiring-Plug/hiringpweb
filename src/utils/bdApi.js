@@ -75,6 +75,17 @@ export function adminSetBdStatus(bdUserId, status) {
     return invokeBdFn({ action: 'admin_set_bd_status', bdUserId, status });
 }
 
+export function adminUpdateBdChannels(bdUserId, { telegram, x, discord, email }) {
+    return invokeBdFn({
+        action: 'admin_update_bd_channels',
+        bdUserId,
+        telegram,
+        x,
+        discord,
+        email,
+    });
+}
+
 export function adminListVerifications() {
     return invokeBdFn({ action: 'admin_list_verifications' });
 }

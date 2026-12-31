@@ -12,6 +12,7 @@ import {
     adminWaiveVerificationPayment,
     adminListBdVerifications,
     adminSetBdStatus,
+    adminUpdateBdChannels,
 } from '../utils/bdApi';
 import { formatCommissionAmount } from '../config/bdConfig';
 import { useToast } from '../context/useToast';
@@ -38,6 +39,8 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
     const [bdVerifications, setBdVerifications] = useState([]);
     const [bdLogs, setBdLogs] = useState([]);
     const [bdSearch, setBdSearch] = useState('');
+    const [editingBdId, setEditingBdId] = useState(null);
+    const [editingChannels, setEditingChannels] = useState({ telegram: '', x: '', discord: '', email: '' });
     const [bdFilter, setBdFilter] = useState('all');
     const [busyId, setBusyId] = useState(null);
     const [paidNotes, setPaidNotes] = useState({});
@@ -194,6 +197,30 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
             await load();
         } catch (err) {
             showToast(err.message || 'Failed to update BD status.', 'error');
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const startEditingBdChannels = (bd) => {
+        setEditingBdId(bd.user_id);
+        setEditingChannels({
+            telegram: bd.telegram_channel || '',
+            x: bd.x_channel || '',
+            discord: bd.discord_channel || '',
+            email: bd.email_channel || '',
+        });
+    };
+
+    const handleSaveBdChannels = async (bdUserId) => {
+        setBusyId(bdUserId);
+        try {
+            await adminUpdateBdChannels(bdUserId, editingChannels);
+            showToast('BD official channels updated!', 'success');
+            setEditingBdId(null);
+            await load();
+        } catch (err) {
+            showToast(err.message || 'Failed to update BD channels.', 'error');
         } finally {
             setBusyId(null);
         }
@@ -388,6 +415,7 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
                                     const status = b.verification_status || 'pending';
                                     const name = b.display_name || b.full_name || b.username || b.user_id;
                                     const isBusy = busyId === b.user_id;
+                                    const isEditing = editingBdId === b.user_id;
                                     return (
                                         <tr key={b.user_id}>
                                             <td>
@@ -398,31 +426,106 @@ const AdminBdAndVerifications = ({ mode, highlightProjectId = '' }) => {
                                                     </div>
                                                 )}
                                             </td>
-                                            <td style={{ fontSize: '0.8rem' }}>{b.telegram_channel || '—'}</td>
-                                            <td style={{ fontSize: '0.8rem' }}>{b.x_channel || '—'}</td>
-                                            <td style={{ fontSize: '0.8rem' }}>{b.discord_channel || '—'}</td>
-                                            <td style={{ fontSize: '0.8rem' }}>{b.email_channel || '—'}</td>
+                                            <td style={{ fontSize: '0.8rem' }}>
+                                                {isEditing ? (
+                                                    <input
+                                                        type="text"
+                                                        value={editingChannels.telegram}
+                                                        onChange={(e) => setEditingChannels((p) => ({ ...p, telegram: e.target.value }))}
+                                                        placeholder="@name or t.me/name"
+                                                        disabled={isBusy}
+                                                        style={{ width: '100%', minWidth: '130px', padding: '6px 8px', background: '#000', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                                                    />
+                                                ) : (b.telegram_channel || '—')}
+                                            </td>
+                                            <td style={{ fontSize: '0.8rem' }}>
+                                                {isEditing ? (
+                                                    <input
+                                                        type="text"
+                                                        value={editingChannels.x}
+                                                        onChange={(e) => setEditingChannels((p) => ({ ...p, x: e.target.value }))}
+                                                        placeholder="@handle or x.com/..."
+                                                        disabled={isBusy}
+                                                        style={{ width: '100%', minWidth: '130px', padding: '6px 8px', background: '#000', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                                                    />
+                                                ) : (b.x_channel || '—')}
+                                            </td>
+                                            <td style={{ fontSize: '0.8rem' }}>
+                                                {isEditing ? (
+                                                    <input
+                                                        type="text"
+                                                        value={editingChannels.discord}
+                                                        onChange={(e) => setEditingChannels((p) => ({ ...p, discord: e.target.value }))}
+                                                        placeholder="username"
+                                                        disabled={isBusy}
+                                                        style={{ width: '100%', minWidth: '120px', padding: '6px 8px', background: '#000', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                                                    />
+                                                ) : (b.discord_channel || '—')}
+                                            </td>
+                                            <td style={{ fontSize: '0.8rem' }}>
+                                                {isEditing ? (
+                                                    <input
+                                                        type="text"
+                                                        value={editingChannels.email}
+                                                        onChange={(e) => setEditingChannels((p) => ({ ...p, email: e.target.value }))}
+                                                        placeholder="bd@domain.com"
+                                                        disabled={isBusy}
+                                                        style={{ width: '100%', minWidth: '150px', padding: '6px 8px', background: '#000', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                                                    />
+                                                ) : (b.email_channel || '—')}
+                                            </td>
                                             <td>
                                                 <span className="type-tag">{status}</span>
                                             </td>
                                             <td>
-                                                <div style={{ display: 'flex', gap: '8px' }}>
-                                                    <Button
-                                                        variant="primary"
-                                                        size="sm"
-                                                        disabled={isBusy || status === 'approved'}
-                                                        onClick={() => handleSetBdStatus(b.user_id, 'approved')}
-                                                    >
-                                                        Approve
-                                                    </Button>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        disabled={isBusy || status === 'revoked'}
-                                                        onClick={() => handleSetBdStatus(b.user_id, 'revoked')}
-                                                    >
-                                                        Revoke
-                                                    </Button>
+                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                    {isEditing ? (
+                                                        <>
+                                                            <Button
+                                                                variant="primary"
+                                                                size="sm"
+                                                                disabled={isBusy}
+                                                                onClick={() => handleSaveBdChannels(b.user_id)}
+                                                            >
+                                                                Save
+                                                            </Button>
+                                                            <Button
+                                                                variant="outline"
+                                                                size="sm"
+                                                                disabled={isBusy}
+                                                                onClick={() => setEditingBdId(null)}
+                                                            >
+                                                                Cancel
+                                                            </Button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Button
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                disabled={isBusy}
+                                                                onClick={() => startEditingBdChannels(b)}
+                                                            >
+                                                                Edit
+                                                            </Button>
+                                                            <Button
+                                                                variant="primary"
+                                                                size="sm"
+                                                                disabled={isBusy || status === 'approved'}
+                                                                onClick={() => handleSetBdStatus(b.user_id, 'approved')}
+                                                            >
+                                                                Approve
+                                                            </Button>
+                                                            <Button
+                                                                variant="outline"
+                                                                size="sm"
+                                                                disabled={isBusy || status === 'revoked'}
+                                                                onClick={() => handleSetBdStatus(b.user_id, 'revoked')}
+                                                            >
+                                                                Revoke
+                                                            </Button>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </td>
                                         </tr>

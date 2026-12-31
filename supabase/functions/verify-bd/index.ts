@@ -194,10 +194,10 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
 
-    // Simple bot check: honeypot must be empty & humanCheck must be true
+    // Simple bot check: honeypot must remain empty
     const honeypot = typeof body?.hp === 'string' ? body.hp.trim() : '';
-    if (honeypot !== '' || body?.humanCheck !== true) {
-      return jsonResponse({ error: 'Bot check failed. Please confirm you are human.' }, 400, corsHeaders);
+    if (honeypot !== '') {
+      return jsonResponse({ error: 'Verification request rejected.' }, 400, corsHeaders);
     }
 
     const channel = body?.channel;

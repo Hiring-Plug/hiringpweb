@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { supabase } from '../supabaseClient';
-import Button from '../components/Button';
 import SEO from '../components/SEO';
-import { FaCheckCircle, FaExclamationTriangle, FaShieldAlt, FaSpinner } from 'react-icons/fa';
+import { FaCheckCircle, FaExclamationTriangle, FaSpinner } from 'react-icons/fa';
 
 const CHANNELS = [
     { value: 'telegram', label: 'Telegram' },
@@ -14,7 +13,6 @@ const CHANNELS = [
 const VerifyBd = () => {
     const [channel, setChannel] = useState('telegram');
     const [value, setValue] = useState('');
-    const [humanCheck, setHumanCheck] = useState(false);
     const [hp, setHp] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -29,10 +27,6 @@ const VerifyBd = () => {
             setError('Enter the username, link or email they contacted you with.');
             return;
         }
-        if (!humanCheck) {
-            setError('Please confirm you are not a bot.');
-            return;
-        }
         if (!supabase) {
             setError('Verification service is unavailable right now.');
             return;
@@ -44,7 +38,6 @@ const VerifyBd = () => {
                 body: {
                     channel,
                     value: value.trim(),
-                    humanCheck,
                     hp,
                 },
             });
@@ -75,210 +68,242 @@ const VerifyBd = () => {
     };
 
     return (
-        <div className="hp-verify-bd-page">
+        <div className="hp-verify-page">
             <SEO
                 title="Verify a Hiring Plug BD"
                 description="Check whether a Telegram, X, Discord, or Email contact is an official approved Hiring Plug Business Developer."
             />
 
-            <div className="hp-verify-bd-container">
-                <div className="hp-verify-bd-card">
-                    <div className="hp-verify-bd-badge">
-                        <FaShieldAlt /> Official BD Verification
-                    </div>
+            <div className="hp-verify-wrap">
+                <h1>Verify a Hiring Plug BD</h1>
+                <p className="hp-verify-sub">
+                    Enter the contact details used to reach out to you to confirm they belong to an official Hiring Plug BD.
+                </p>
 
-                    <h1>Verify a Hiring Plug BD</h1>
-                    <p className="hp-verify-bd-subtitle">
-                        Confirm whether someone who contacted you is an approved Hiring Plug Business Developer.
-                    </p>
+                <form onSubmit={handleSubmit} className="hp-verify-form">
+                    <div className="hp-verify-bar">
+                        <select
+                            id="verify-bd-channel"
+                            aria-label="Channel"
+                            value={channel}
+                            onChange={(e) => {
+                                setChannel(e.target.value);
+                                setResult(null);
+                                setError('');
+                            }}
+                            disabled={loading}
+                            className="hp-verify-select"
+                        >
+                            {CHANNELS.map((c) => (
+                                <option key={c.value} value={c.value}>
+                                    {c.label}
+                                </option>
+                            ))}
+                        </select>
 
-                    <form onSubmit={handleSubmit} className="hp-verify-bd-form">
-                        <div className="hp-verify-bd-row">
-                            <div className="hp-verify-bd-field hp-verify-bd-channel">
-                                <label htmlFor="verify-bd-channel">Channel</label>
-                                <select
-                                    id="verify-bd-channel"
-                                    value={channel}
-                                    onChange={(e) => {
-                                        setChannel(e.target.value);
-                                        setResult(null);
-                                        setError('');
-                                    }}
-                                    disabled={loading}
-                                >
-                                    {CHANNELS.map((c) => (
-                                        <option key={c.value} value={c.value}>
-                                            {c.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="hp-verify-bd-field hp-verify-bd-input">
-                                <label htmlFor="verify-bd-value">Contact</label>
-                                <input
-                                    id="verify-bd-value"
-                                    type="text"
-                                    value={value}
-                                    onChange={(e) => {
-                                        setValue(e.target.value);
-                                        setResult(null);
-                                        setError('');
-                                    }}
-                                    placeholder="Enter the username, link or email they contacted you with"
-                                    disabled={loading}
-                                />
-                            </div>
-                        </div>
-
-                        {/* Honeypot trap */}
                         <input
+                            id="verify-bd-value"
                             type="text"
-                            name="website"
-                            value={hp}
-                            onChange={(e) => setHp(e.target.value)}
-                            tabIndex={-1}
-                            autoComplete="off"
-                            aria-hidden="true"
-                            className="hp-verify-bd-honeypot"
+                            aria-label="Contact"
+                            value={value}
+                            onChange={(e) => {
+                                setValue(e.target.value);
+                                setResult(null);
+                                setError('');
+                            }}
+                            placeholder="Enter the username, link or email they contacted you with"
+                            disabled={loading}
+                            className="hp-verify-input"
                         />
 
-                        <label className="hp-verify-bd-botcheck">
-                            <input
-                                type="checkbox"
-                                checked={humanCheck}
-                                onChange={(e) => {
-                                    setHumanCheck(e.target.checked);
-                                    setError('');
-                                }}
-                                disabled={loading}
-                            />
-                            <span>I am not a bot</span>
-                        </label>
-
-                        <Button type="submit" variant="primary" disabled={loading} className="hp-verify-bd-submit">
-                            {loading ? <><FaSpinner className="spin" /> Verifying...</> : 'Verify'}
-                        </Button>
-                    </form>
-
-                    {error && (
-                        <div className="hp-verify-bd-result hp-verify-bd-error" role="alert">
-                            <FaExclamationTriangle />
-                            <span>{error}</span>
-                        </div>
-                    )}
-
-                    {result?.verified === true && (
-                        <div className="hp-verify-bd-result hp-verify-bd-success" role="status">
-                            <FaCheckCircle className="hp-verify-bd-icon" />
-                            <div>
-                                <strong>Verified: this is an official Hiring Plug BD</strong>
-                                <div className="hp-verify-bd-name">BD Name: {result.bd_name}</div>
-                            </div>
-                        </div>
-                    )}
-
-                    {result?.verified === false && (
-                        <div className="hp-verify-bd-result hp-verify-bd-danger" role="status">
-                            <FaExclamationTriangle className="hp-verify-bd-icon" />
-                            <div>
-                                <strong>
-                                    Not listed. This is not a verified Hiring Plug BD. Do not share information or send money to this contact.
-                                </strong>
-                            </div>
-                        </div>
-                    )}
-
-                    <div className="hp-verify-bd-safety">
-                        <strong>Safety notice:</strong> Hiring Plug BDs never ask for private keys or seed phrases, and never collect payments. Pay only inside the Hiring Plug app to the wallet address shown there.
+                        <button type="submit" disabled={loading} className="hp-verify-btn">
+                            {loading ? <FaSpinner className="spin" /> : 'Verify'}
+                        </button>
                     </div>
-                </div>
+
+                    {/* Honeypot trap */}
+                    <input
+                        type="text"
+                        name="website"
+                        value={hp}
+                        onChange={(e) => setHp(e.target.value)}
+                        tabIndex={-1}
+                        autoComplete="off"
+                        aria-hidden="true"
+                        className="hp-verify-hp"
+                    />
+                </form>
+
+                {error && (
+                    <div className="hp-verify-card hp-verify-card-warn" role="alert">
+                        <div className="hp-verify-card-icon hp-verify-card-icon-warn">
+                            <FaExclamationTriangle />
+                        </div>
+                        <div className="hp-verify-card-body">
+                            <span className="hp-verify-pill hp-verify-pill-warn">Notice</span>
+                            <p className="hp-verify-card-msg">{error}</p>
+                        </div>
+                    </div>
+                )}
+
+                {result?.verified === true && (
+                    <div className="hp-verify-card hp-verify-card-ok" role="status">
+                        <div className="hp-verify-card-top">
+                            <div className="hp-verify-card-icon hp-verify-card-icon-ok">
+                                <FaCheckCircle />
+                            </div>
+                            <div className="hp-verify-card-body">
+                                <span className="hp-verify-pill hp-verify-pill-ok">
+                                    <span className="hp-verify-dot hp-verify-dot-ok" /> Official Channel
+                                </span>
+                                <h2 className="hp-verify-card-title">
+                                    Verified: this is an official Hiring Plug BD
+                                </h2>
+                            </div>
+                        </div>
+                        <div className="hp-verify-meta">
+                            <div className="hp-verify-meta-item">
+                                <span className="hp-verify-meta-label">BD Name</span>
+                                <span className="hp-verify-meta-val">{result.bd_name}</span>
+                            </div>
+                            <div className="hp-verify-meta-item">
+                                <span className="hp-verify-meta-label">Channel</span>
+                                <span className="hp-verify-meta-val">
+                                    {CHANNELS.find((c) => c.value === channel)?.label || channel}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {result?.verified === false && (
+                    <div className="hp-verify-card hp-verify-card-bad" role="status">
+                        <div className="hp-verify-card-top">
+                            <div className="hp-verify-card-icon hp-verify-card-icon-bad">
+                                <FaExclamationTriangle />
+                            </div>
+                            <div className="hp-verify-card-body">
+                                <span className="hp-verify-pill hp-verify-pill-bad">
+                                    <span className="hp-verify-dot hp-verify-dot-bad" /> Unverified Contact
+                                </span>
+                                <h2 className="hp-verify-card-title">Not listed</h2>
+                                <p className="hp-verify-card-msg">
+                                    This is not a verified Hiring Plug BD. Do not share information or send money to this contact.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                <p className="hp-verify-notice">
+                    Hiring Plug BDs never ask for private keys or seed phrases, and never collect payments. Pay only inside the Hiring Plug app to the wallet address shown there.
+                </p>
             </div>
 
             <style>{`
-                .hp-verify-bd-page {
-                    background: #000;
-                    color: #fff;
-                    min-height: 75vh;
+                .hp-verify-page {
+                    background: var(--color-bg);
+                    color: var(--color-text);
+                    min-height: 76vh;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    padding: 48px 16px;
+                    padding: 64px 20px;
                 }
-                .hp-verify-bd-container {
+                .hp-verify-wrap {
                     width: 100%;
-                    max-width: 640px;
+                    max-width: 680px;
+                    text-align: center;
                 }
-                .hp-verify-bd-card {
-                    background: #0d0d0d;
-                    border: 1px solid #262626;
-                    border-radius: 14px;
-                    padding: 32px 28px;
-                    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
-                }
-                .hp-verify-bd-badge {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 8px;
-                    padding: 6px 12px;
-                    border-radius: 999px;
-                    background: rgba(237, 80, 0, 0.14);
-                    border: 1px solid rgba(237, 80, 0, 0.45);
-                    color: #ED5000;
-                    font-size: 0.78rem;
+                .hp-verify-wrap h1 {
+                    margin: 0 0 10px;
+                    font-size: clamp(1.75rem, 4vw, 2.5rem);
                     font-weight: 700;
-                    margin-bottom: 14px;
+                    letter-spacing: -0.02em;
+                    color: var(--color-text);
                 }
-                .hp-verify-bd-card h1 {
-                    margin: 0 0 8px;
-                    font-size: 1.9rem;
-                    line-height: 1.2;
-                    color: #fff;
-                }
-                .hp-verify-bd-subtitle {
-                    margin: 0 0 24px;
-                    color: #a3a3a3;
-                    font-size: 0.95rem;
+                .hp-verify-sub {
+                    margin: 0 auto 32px;
+                    max-width: 540px;
+                    color: var(--color-text-muted);
+                    font-size: var(--text-base);
                     line-height: 1.5;
                 }
-                .hp-verify-bd-form {
+                .hp-verify-form {
                     display: flex;
                     flex-direction: column;
-                    gap: 16px;
+                    align-items: center;
+                    gap: 14px;
                 }
-                .hp-verify-bd-row {
-                    display: grid;
-                    grid-template-columns: 150px 1fr;
-                    gap: 12px;
-                }
-                .hp-verify-bd-field {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 6px;
-                }
-                .hp-verify-bd-field label {
-                    font-size: 0.78rem;
-                    font-weight: 600;
-                    color: #ccc;
-                }
-                .hp-verify-bd-field select,
-                .hp-verify-bd-field input {
+                .hp-verify-bar {
                     width: 100%;
-                    min-width: 0;
-                    padding: 12px 14px;
-                    border-radius: 8px;
-                    border: 1px solid #333;
-                    background: #000;
+                    display: flex;
+                    align-items: stretch;
+                    background: var(--color-surface-elevated);
+                    border: 1px solid var(--color-border-strong);
+                    border-radius: var(--radius-full);
+                    padding: 6px;
+                    gap: 6px;
+                    transition: border-color 0.15s ease;
+                }
+                .hp-verify-bar:focus-within {
+                    border-color: var(--color-primary);
+                }
+                .hp-verify-select {
+                    background: transparent;
+                    color: var(--color-text);
+                    border: none;
+                    border-right: 1px solid var(--color-border);
+                    padding: 12px 14px 12px 16px;
+                    font-size: var(--text-sm);
+                    font-weight: 600;
+                    font-family: inherit;
+                    cursor: pointer;
+                    flex-shrink: 0;
+                }
+                .hp-verify-select option {
+                    background: #111;
                     color: #fff;
+                }
+                .hp-verify-input {
+                    flex: 1;
+                    min-width: 0;
+                    background: transparent;
+                    color: var(--color-text);
+                    border: none;
+                    padding: 12px 12px;
                     font-size: 16px;
                     font-family: inherit;
                 }
-                .hp-verify-bd-field select:focus,
-                .hp-verify-bd-field input:focus {
-                    outline: none;
-                    border-color: #ED5000;
+                .hp-verify-input::placeholder {
+                    color: var(--color-text-subtle);
                 }
-                .hp-verify-bd-honeypot {
+                .hp-verify-btn {
+                    background: var(--color-primary);
+                    color: #fff;
+                    border: none;
+                    border-radius: var(--radius-full);
+                    padding: 12px 28px;
+                    font-size: var(--text-sm);
+                    font-weight: 600;
+                    font-family: inherit;
+                    cursor: pointer;
+                    flex-shrink: 0;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    min-width: 104px;
+                    transition: background 0.15s ease, box-shadow 0.15s ease;
+                }
+                .hp-verify-btn:hover:not(:disabled) {
+                    background: var(--color-primary-hover);
+                    box-shadow: var(--shadow-glow);
+                }
+                .hp-verify-btn:disabled {
+                    opacity: 0.65;
+                    cursor: not-allowed;
+                }
+                .hp-verify-hp {
                     position: absolute;
                     left: -9999px;
                     width: 1px;
@@ -286,87 +311,197 @@ const VerifyBd = () => {
                     opacity: 0;
                     pointer-events: none;
                 }
-                .hp-verify-bd-botcheck {
+                .hp-verify-bot {
                     display: inline-flex;
                     align-items: center;
-                    gap: 10px;
-                    font-size: 0.88rem;
-                    color: #d4d4d4;
+                    gap: 8px;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
                     cursor: pointer;
                     user-select: none;
                 }
-                .hp-verify-bd-botcheck input {
-                    width: 16px;
-                    height: 16px;
-                    accent-color: #ED5000;
+                .hp-verify-bot input {
+                    width: 15px;
+                    height: 15px;
+                    accent-color: var(--color-primary);
                 }
-                .hp-verify-bd-submit {
-                    width: 100%;
-                    justify-content: center;
+                @keyframes hpVerifyFadeIn {
+                    from {
+                        opacity: 0;
+                        transform: translateY(6px);
+                    }
+                    to {
+                        opacity: 1;
+                        transform: translateY(0);
+                    }
                 }
-                .hp-verify-bd-result {
-                    margin-top: 20px;
-                    padding: 16px;
-                    border-radius: 10px;
+                .hp-verify-card {
+                    margin-top: 24px;
+                    padding: 20px 22px;
+                    border-radius: 14px;
+                    text-align: left;
+                    background: #0a0a0a;
+                    border: 1px solid var(--color-border);
+                    animation: hpVerifyFadeIn 0.2s ease-out;
+                }
+                .hp-verify-card-ok {
+                    border-color: rgba(34, 197, 94, 0.38);
+                    background: linear-gradient(180deg, rgba(34, 197, 94, 0.09) 0%, rgba(10, 10, 10, 0.98) 100%);
+                    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(34, 197, 94, 0.08) inset;
+                }
+                .hp-verify-card-bad {
+                    border-color: rgba(239, 68, 68, 0.38);
+                    background: linear-gradient(180deg, rgba(239, 68, 68, 0.09) 0%, rgba(10, 10, 10, 0.98) 100%);
+                    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(239, 68, 68, 0.08) inset;
+                }
+                .hp-verify-card-warn {
+                    display: flex;
+                    align-items: center;
+                    gap: 14px;
+                    border-color: var(--color-primary-border);
+                    background: linear-gradient(180deg, rgba(237, 80, 0, 0.09) 0%, rgba(10, 10, 10, 0.98) 100%);
+                    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+                }
+                .hp-verify-card-top {
                     display: flex;
                     align-items: flex-start;
-                    gap: 12px;
-                    font-size: 0.92rem;
-                    line-height: 1.5;
+                    gap: 14px;
                 }
-                .hp-verify-bd-icon {
+                .hp-verify-card-icon {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 50%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
                     flex-shrink: 0;
-                    margin-top: 3px;
                     font-size: 1.15rem;
                 }
-                .hp-verify-bd-success {
-                    background: rgba(34, 197, 94, 0.12);
-                    border: 1px solid rgba(34, 197, 94, 0.45);
-                    color: #dcfce7;
+                .hp-verify-card-icon-ok {
+                    background: rgba(34, 197, 94, 0.14);
+                    border: 1px solid rgba(34, 197, 94, 0.35);
+                    color: var(--color-success);
                 }
-                .hp-verify-bd-success .hp-verify-bd-icon {
-                    color: #22c55e;
+                .hp-verify-card-icon-bad {
+                    background: rgba(239, 68, 68, 0.14);
+                    border: 1px solid rgba(239, 68, 68, 0.35);
+                    color: var(--color-danger);
                 }
-                .hp-verify-bd-name {
-                    margin-top: 4px;
+                .hp-verify-card-icon-warn {
+                    background: var(--color-primary-soft);
+                    border: 1px solid var(--color-primary-border);
+                    color: var(--color-primary);
+                }
+                .hp-verify-card-body {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .hp-verify-pill {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    font-size: 0.7rem;
+                    font-weight: 700;
+                    letter-spacing: 0.06em;
+                    text-transform: uppercase;
+                    padding: 3px 9px;
+                    border-radius: var(--radius-full);
+                    margin-bottom: 8px;
+                }
+                .hp-verify-pill-ok {
+                    background: rgba(34, 197, 94, 0.14);
+                    color: #86efac;
+                }
+                .hp-verify-pill-bad {
+                    background: rgba(239, 68, 68, 0.14);
+                    color: #fca5a5;
+                }
+                .hp-verify-pill-warn {
+                    background: var(--color-primary-soft);
+                    color: #fdba74;
+                }
+                .hp-verify-dot {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 50%;
+                }
+                .hp-verify-dot-ok {
+                    background: var(--color-success);
+                    box-shadow: 0 0 8px var(--color-success);
+                }
+                .hp-verify-dot-bad {
+                    background: var(--color-danger);
+                    box-shadow: 0 0 8px var(--color-danger);
+                }
+                .hp-verify-card-title {
+                    margin: 0;
+                    font-size: 1.05rem;
+                    font-weight: 700;
                     color: #fff;
+                    line-height: 1.35;
+                }
+                .hp-verify-card-msg {
+                    margin: 6px 0 0;
+                    font-size: var(--text-sm);
+                    color: var(--color-text-muted);
+                    line-height: 1.5;
+                }
+                .hp-verify-meta {
+                    margin-top: 16px;
+                    padding: 12px 14px;
+                    border-radius: 10px;
+                    background: rgba(255, 255, 255, 0.03);
+                    border: 1px solid rgba(255, 255, 255, 0.08);
+                    display: grid;
+                    grid-template-columns: 1fr auto;
+                    gap: 12px 20px;
+                    align-items: center;
+                }
+                .hp-verify-meta-item {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                }
+                .hp-verify-meta-label {
+                    font-size: 0.7rem;
+                    text-transform: uppercase;
+                    letter-spacing: 0.05em;
+                    color: var(--color-text-subtle);
                     font-weight: 600;
                 }
-                .hp-verify-bd-danger {
-                    background: rgba(239, 68, 68, 0.12);
-                    border: 1px solid rgba(239, 68, 68, 0.45);
-                    color: #fee2e2;
+                .hp-verify-meta-val {
+                    font-size: var(--text-base);
+                    font-weight: 700;
+                    color: #fff;
                 }
-                .hp-verify-bd-danger .hp-verify-bd-icon {
-                    color: #ef4444;
+                .hp-verify-notice {
+                    margin: 28px auto 0;
+                    max-width: 580px;
+                    font-size: var(--text-xs);
+                    line-height: 1.6;
+                    color: var(--color-text-subtle);
                 }
-                .hp-verify-bd-error {
-                    background: rgba(237, 80, 0, 0.12);
-                    border: 1px solid rgba(237, 80, 0, 0.45);
-                    color: #fed7aa;
-                }
-                .hp-verify-bd-safety {
-                    margin-top: 22px;
-                    padding: 14px 16px;
-                    border-radius: 10px;
-                    background: #141414;
-                    border: 1px solid #262626;
-                    color: #b3b3b3;
-                    font-size: 0.84rem;
-                    line-height: 1.55;
-                }
-                .hp-verify-bd-safety strong {
-                    color: #ED5000;
-                }
-                @media (max-width: 600px) {
-                    .hp-verify-bd-card {
-                        padding: 24px 18px;
+                @media (max-width: 640px) {
+                    .hp-verify-page {
+                        padding: 40px 16px;
                     }
-                    .hp-verify-bd-card h1 {
-                        font-size: 1.5rem;
+                    .hp-verify-bar {
+                        flex-direction: column;
+                        border-radius: var(--radius);
+                        padding: 8px;
+                        gap: 8px;
                     }
-                    .hp-verify-bd-row {
-                        grid-template-columns: 1fr;
+                    .hp-verify-select {
+                        border-right: none;
+                        border-bottom: 1px solid var(--color-border);
+                        padding: 10px 12px;
+                    }
+                    .hp-verify-input {
+                        padding: 10px 12px;
+                    }
+                    .hp-verify-btn {
+                        width: 100%;
+                        border-radius: var(--radius-sm);
                     }
                 }
             `}</style>
